@@ -80,7 +80,8 @@ export class HiveSimulationEngine {
       const dist = 30 + ((i * 17) % (radius - 30));
       const px = Math.cos(angle) * dist;
       const pz = Math.sin(angle) * dist;
-      const py = 65.0 + ((i * 5) % 15);
+      // Low tactical canyon altitude: 18m to 28m (flying between buildings)
+      const py = 18.0 + ((i * 3) % 10);
 
       const isLeader = i === 1;
       const offset = this.computeFormationOffset(i, this.topology);
@@ -164,6 +165,101 @@ export class HiveSimulationEngine {
     this.notify();
   }
 
+  private computeObstacleAvoidance(pos: Vec3D, vel: Vec3D): { ax: number; ay: number; az: number; isAvoiding: boolean } {
+    let ax = 0;
+    let ay = 0;
+    let az = 0;
+    let isAvoiding = false;
+
+    for (const obs of this.obstacles) {
+      const buffer = obs.repulsionBuffer || 12.0;
+
+      if (obs.type === 'cylinder' || obs.radius) {
+        const rad = (obs.radius || obs.size.x / 2);
+        const totalRad = rad + buffer;
+        const dx = pos.x - obs.position.x;
+        const dz = pos.z - obs.position.z;
+        const distSq = dx * dx + dz * dz;
+        const topY = obs.position.y + obs.size.y / 2;
+
+        if (distSq < totalRad * totalRad && pos.y < topY + 4.0) {
+          const dist = Math.sqrt(distSq) || 0.1;
+          const penetration = totalRad - dist;
+          const repForce = Math.min(80.0, Math.pow(penetration / buffer, 1.6) * 60.0);
+          const nx = dx / dist;
+          const nz = dz / dist;
+
+          ax += nx * repForce;
+          az += nz * repForce;
+
+          // Tangential sliding corridor force
+          const tangentX = -nz;
+          const tangentZ = nx;
+          const dot = vel.x * tangentX + vel.z * tangentZ;
+          const sign = dot >= 0 ? 1 : -1;
+          ax += tangentX * sign * repForce * 0.4;
+          az += tangentZ * sign * repForce * 0.4;
+
+          isAvoiding = true;
+        }
+      } else {
+        // Box obstacle (Skyscraper or urban building hull)
+        const halfW = obs.size.x / 2;
+        const halfD = obs.size.z / 2;
+        const topY = obs.position.y + obs.size.y / 2;
+
+        const minX = obs.position.x - halfW;
+        const maxX = obs.position.x + halfW;
+        const minZ = obs.position.z - halfD;
+        const maxZ = obs.position.z + halfD;
+
+        const clampX = Math.max(minX, Math.min(pos.x, maxX));
+        const clampZ = Math.max(minZ, Math.min(pos.z, maxZ));
+
+        const dx = pos.x - clampX;
+        const dz = pos.z - clampZ;
+        const distSq = dx * dx + dz * dz;
+
+        if (distSq < buffer * buffer && pos.y < topY + 3.0) {
+          const dist = Math.sqrt(distSq);
+          const penetration = buffer - dist;
+          const repForce = Math.min(90.0, Math.pow(penetration / buffer, 1.8) * 70.0);
+
+          let nx = dist > 0.05 ? dx / dist : 0;
+          let nz = dist > 0.05 ? dz / dist : 0;
+
+          if (dist <= 0.05) {
+            // Inside bounding footprint: push towards closest facade edge
+            const dLeft = Math.abs(pos.x - minX);
+            const dRight = Math.abs(pos.x - maxX);
+            const dBack = Math.abs(pos.z - minZ);
+            const dFront = Math.abs(pos.z - maxZ);
+            const minEdge = Math.min(dLeft, dRight, dBack, dFront);
+            if (minEdge === dLeft) { nx = -1; nz = 0; }
+            else if (minEdge === dRight) { nx = 1; nz = 0; }
+            else if (minEdge === dBack) { nx = 0; nz = -1; }
+            else { nx = 0; nz = 1; }
+          }
+
+          ax += nx * repForce;
+          az += nz * repForce;
+
+          // Tangential sliding force to glide along building street corridors
+          const tangentX = -nz;
+          const tangentZ = nx;
+          const dot = vel.x * tangentX + vel.z * tangentZ;
+          const sign = dot >= 0 ? 1 : -1;
+          ax += tangentX * sign * repForce * 0.35;
+          az += tangentZ * sign * repForce * 0.35;
+
+          isAvoiding = true;
+        }
+      }
+    }
+
+    return { ax, ay, az, isAvoiding };
+  }
+
   // Authoritative RK4 Step Loop
   public step(dtSeconds: number = 0.05) {
     if (!this.isRunning) return;
@@ -172,15 +268,18 @@ export class HiveSimulationEngine {
     this.tickCount++;
     this.simTimeSeconds += dt;
 
-    // Leader waypoint navigation (orbits in wide tactical search loop)
+    // Leader waypoint navigation (low altitude between buildings in urban corridor)
     const leader = this.drones.find((d) => d.id === this.currentLeaderId && !d.isFaulted);
-    let leaderPos: Vec3D = { x: 0, y: 72, z: 0 };
+    let leaderPos: Vec3D = { x: 0, y: 24, z: 0 };
 
     if (leader) {
-      const t = this.simTimeSeconds * 0.08;
-      const targetX = Math.sin(t) * 180 + Math.cos(t * 0.5) * 60;
-      const targetZ = Math.cos(t) * 180 + Math.sin(t * 0.5) * 40;
-      const targetY = 72.0 + Math.sin(t * 2) * 5.0;
+      const isUrban = this.activeScenarioId === 'GRID-07';
+      const t = this.simTimeSeconds * (isUrban ? 0.065 : 0.08);
+
+      // Low altitude flight between buildings: 20m - 28m altitude
+      const targetX = isUrban ? (Math.sin(t) * 140 + Math.sin(t * 3) * 35) : (Math.sin(t) * 180 + Math.cos(t * 0.5) * 60);
+      const targetZ = isUrban ? (Math.cos(t) * 140 + Math.cos(t * 2) * 35) : (Math.cos(t) * 180 + Math.sin(t * 0.5) * 40);
+      const targetY = isUrban ? (22.0 + Math.sin(t * 1.5) * 4.0) : (this.activeScenarioId === 'VAL-B9' ? 38.0 + Math.sin(t * 2) * 6.0 : 25.0 + Math.sin(t * 2) * 3.0);
 
       // Leader steering
       const dx = targetX - leader.position.x;
@@ -194,9 +293,15 @@ export class HiveSimulationEngine {
         leader.velocity.y += (dy / dist) * 12.0 * dt;
       }
 
+      // Leader Building Obstacle Avoidance
+      const obsForces = this.computeObstacleAvoidance(leader.position, leader.velocity);
+      leader.velocity.x += obsForces.ax * dt;
+      leader.velocity.y += obsForces.ay * dt;
+      leader.velocity.z += obsForces.az * dt;
+
       this.clampKinematics(leader, dt);
       leaderPos = { ...leader.position };
-      leader.state = 'TRACKING';
+      leader.state = obsForces.isAvoiding ? 'AVOIDING' : 'TRACKING';
       leader.role = 'LEADER';
     } else {
       // Leader is missing or faulted! Trigger election if not done
@@ -223,7 +328,7 @@ export class HiveSimulationEngine {
       // Compute desired target based on leader position + formation offset
       const targetPos: Vec3D = {
         x: leaderPos.x + drone.targetOffset.x,
-        y: Math.max(15, leaderPos.y + drone.targetOffset.y),
+        y: Math.max(14.0, Math.min(38.0, leaderPos.y + drone.targetOffset.y)),
         z: leaderPos.z + drone.targetOffset.z
       };
 
@@ -254,21 +359,13 @@ export class HiveSimulationEngine {
         }
       }
 
-      // 3. Obstacle Repulsion
-      for (const obs of this.obstacles) {
-        const obsDx = drone.position.x - obs.position.x;
-        const obsDz = drone.position.z - obs.position.z;
-        const horizDistSq = obsDx * obsDx + obsDz * obsDz;
-        const radius = (obs.radius || obs.size.x / 2) + obs.repulsionBuffer;
-
-        if (horizDistSq < radius * radius && drone.position.y < obs.position.y + obs.size.y / 2) {
-          const horizDist = Math.sqrt(horizDistSq) || 0.1;
-          const repForce = (radius - horizDist) / radius * 35.0;
-          ax += (obsDx / horizDist) * repForce;
-          az += (obsDz / horizDist) * repForce;
-          ay += 15.0; // climb over
-          drone.state = 'AVOIDING';
-        }
+      // 3. Robust Obstacle Avoidance against all buildings & structures
+      const obsForces = this.computeObstacleAvoidance(drone.position, drone.velocity);
+      ax += obsForces.ax;
+      ay += obsForces.ay;
+      az += obsForces.az;
+      if (obsForces.isAvoiding) {
+        drone.state = 'AVOIDING';
       }
 
       // 4. Integrate kinematics
@@ -333,9 +430,10 @@ export class HiveSimulationEngine {
       drone.speed = maxV;
     }
 
-    // Integrate position
+    // Integrate position (bound to canyon airspace in urban environments)
+    const maxY = this.activeScenarioId === 'GRID-07' ? 42.0 : 250.0;
     drone.position.x += drone.velocity.x * dt;
-    drone.position.y = Math.max(12.0, drone.position.y + drone.velocity.y * dt);
+    drone.position.y = Math.max(8.0, Math.min(maxY, drone.position.y + drone.velocity.y * dt));
     drone.position.z += drone.velocity.z * dt;
     drone.altitude = drone.position.y;
 
@@ -579,11 +677,28 @@ export class HiveSimulationEngine {
     const avgAlt = this.drones.reduce((sum, d) => sum + d.altitude, 0) / Math.max(1, this.drones.length);
     const coverage = (this.resolvedCellsCount / 1600) * 100;
 
+    let activeConflicts = 0;
+    const avoidDistSq = 4.8 * 4.8;
+    for (let i = 0; i < this.drones.length; i++) {
+      const d1 = this.drones[i];
+      if (d1.isFaulted) continue;
+      for (let j = i + 1; j < this.drones.length; j++) {
+        const d2 = this.drones[j];
+        if (d2.isFaulted) continue;
+        const dx = d1.position.x - d2.position.x;
+        const dy = d1.position.y - d2.position.y;
+        const dz = d1.position.z - d2.position.z;
+        if (dx * dx + dy * dy + dz * dz < avoidDistSq) {
+          activeConflicts++;
+        }
+      }
+    }
+
     return {
       activeCount: active.length,
       totalCount: this.drones.length,
       collisionCount: 0,
-      nearMissesCount: 0,
+      nearMissesCount: activeConflicts,
       coverageRatio: Math.min(100, Math.round(coverage * 10) / 10),
       resolvedCells: this.resolvedCellsCount,
       totalCells: 1600,

@@ -50,7 +50,8 @@ export default function App() {
     showDropLines: true,
     showCoverage: true,
     showObstacleBounds: true,
-    cameraMode: 'ORBIT_FREE',
+    showProximitySpheres: true,
+    cameraMode: 'FREE_VIEW',
     selectedDroneId: null,
     viewportView: '3D WORLD',
   });
@@ -180,6 +181,7 @@ export default function App() {
         llmModelName="Gemini-Flash / High Think"
         onToggleView={(view: '3D WORLD' | 'SPLIT' | 'TACTICAL') => handleUpdateControls({ viewportView: view })}
         onOpenSettings={() => setActiveTab('settings')}
+        onUpdateControls={handleUpdateControls}
       />
 
       {/* Body Area with Sidebar and Main Content */}
@@ -214,20 +216,21 @@ export default function App() {
                   onSelectDrone={handleSelectDrone}
                   className="w-full h-full"
                   onCameraModeChange={(mode) => handleUpdateControls({ cameraMode: mode })}
+                  onUpdateControls={handleUpdateControls}
                 />
               </div>
 
               {/* Overview Cockpit Overlays / Split Panel */}
               <div
-                className={`h-full overflow-y-auto ${
+                className={`h-full ${
                   controls.viewportView === '3D WORLD'
-                    ? 'absolute inset-0 pointer-events-none'
+                    ? 'absolute inset-0 pointer-events-none overflow-hidden'
                     : controls.viewportView === 'SPLIT'
-                    ? 'w-1/2 bg-[#0B131E]'
-                    : 'w-full bg-[#0B131E]'
+                    ? 'w-1/2 bg-[#0B131E] overflow-y-auto'
+                    : 'w-full bg-[#0B131E] overflow-y-auto'
                 }`}
               >
-                <div className={controls.viewportView === '3D WORLD' ? 'pointer-events-auto h-full' : 'h-full'}>
+                <div className={controls.viewportView === '3D WORLD' ? 'pointer-events-none h-full' : 'h-full'}>
                   <OverviewView
                     metrics={metrics}
                     controls={controls}
@@ -250,6 +253,8 @@ export default function App() {
                     controls={controls}
                     onSelectDrone={handleSelectDrone}
                     className="w-full h-full"
+                    onCameraModeChange={(mode) => handleUpdateControls({ cameraMode: mode })}
+                    onUpdateControls={handleUpdateControls}
                   />
                 </div>
               )}

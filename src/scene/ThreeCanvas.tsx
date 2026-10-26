@@ -5,19 +5,22 @@ import { createProceduralDrone, Drone3DComposite } from './DroneModel';
 import { createEnvironmentSystem, Environment3DSystem, getTerrainElevation } from './EnvironmentScene';
 import { CameraMode, SimulationControlState } from '../types/simulation';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
+import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 
 interface ThreeCanvasProps {
   controls: SimulationControlState;
   onSelectDrone: (id: number) => void;
   className?: string;
   onCameraModeChange?: (mode: CameraMode) => void;
+  onUpdateControls?: (updates: Partial<SimulationControlState>) => void;
 }
 
 export const ThreeCanvas: React.FC<ThreeCanvasProps> = ({
   controls,
   onSelectDrone,
   className = '',
-  onCameraModeChange
+  onCameraModeChange,
+  onUpdateControls
 }) => {
   const containerRef = useRef<HTMLDivElement>(null);
   const controlsRef = useRef(controls);
@@ -30,8 +33,13 @@ export const ThreeCanvas: React.FC<ThreeCanvasProps> = ({
   const drones3DMap = useRef<Map<number, Drone3DComposite>>(new Map());
   const envSystemRef = useRef<Environment3DSystem | null>(null);
 
-  // Quick view state for camera HUD
-  const [activeQuickView, setActiveQuickView] = useState<CameraMode>(controls.cameraMode || 'ORBIT_FREE');
+  // OrbitControls reference for Free View mode
+  const orbitControlsRef = useRef<OrbitControls | null>(null);
+
+  // Quick view state for camera HUD and collapsible controls
+  const [activeQuickView, setActiveQuickView] = useState<CameraMode>(controls.cameraMode || 'FREE_VIEW');
+  const [isCameraBarCollapsed, setIsCameraBarCollapsed] = useState(false);
+  const [isTelemetryHudCollapsed, setIsTelemetryHudCollapsed] = useState(false);
   const [nearMissCount, setNearMissCount] = useState<number>(0);
   const [cameraTelemetry, setCameraTelemetry] = useState({ azimuth: 45, elevation: 32, distance: 380 });
 
@@ -45,11 +53,17 @@ export const ThreeCanvas: React.FC<ThreeCanvasProps> = ({
   const cameraPolarRef = useRef(1.1);
   const targetPolarRef = useRef(1.1);
 
-  const activeModeRef = useRef<CameraMode>(controls.cameraMode || 'ORBIT_FREE');
-  const isMouseDownRef = useRef(false);
-  const mouseButtonRef = useRef(0);
-  const mousePrevPos = useRef({ x: 0, y: 0 });
+  const activeModeRef = useRef<CameraMode>(controls.cameraMode || 'FREE_VIEW');
+  const pointerDownPos = useRef({ x: 0, y: 0 });
   const keysPressed = useRef<{ [key: string]: boolean }>({});
+
+  // Sync external cameraMode updates from parent / OverviewView
+  useEffect(() => {
+    if (controls.cameraMode) {
+      activeModeRef.current = controls.cameraMode;
+      setActiveQuickView(controls.cameraMode);
+    }
+  }, [controls.cameraMode]);
 
   // Transition to specific camera viewpoint smoothly
   const handleSelectQuickView = useCallback((mode: CameraMode) => {
@@ -57,6 +71,9 @@ export const ThreeCanvas: React.FC<ThreeCanvasProps> = ({
     activeModeRef.current = mode;
     if (onCameraModeChange) {
       onCameraModeChange(mode);
+    }
+    if (onUpdateControls) {
+      onUpdateControls({ cameraMode: mode });
     }
 
     const leader = simulationEngine.drones.find((d) => d.id === simulationEngine.currentLeaderId && !d.isFaulted)
@@ -110,10 +127,13 @@ export const ThreeCanvas: React.FC<ThreeCanvasProps> = ({
         break;
 
       case 'FREE_VIEW':
-        // Full free exploration camera view
+        // Full free exploration camera view with OrbitControls
         targetPolarRef.current = 1.15;
-        targetRadiusRef.current = 220;
+        targetRadiusRef.current = 240;
         targetLookAtRef.current.set(centroid.x, Math.max(30, centroid.y), centroid.z);
+        if (orbitControlsRef.current) {
+          orbitControlsRef.current.target.set(centroid.x, Math.max(30, centroid.y), centroid.z);
+        }
         break;
 
       case 'CHASE_CAM':
@@ -136,10 +156,9 @@ export const ThreeCanvas: React.FC<ThreeCanvasProps> = ({
 
       case 'ORBIT_FREE':
       default:
-        // Keep current coordinates, free orbital navigation
         break;
     }
-  }, [onCameraModeChange]);
+  }, [onCameraModeChange, onUpdateControls]);
 
   useEffect(() => {
     const container = containerRef.current;
@@ -185,6 +204,39 @@ export const ThreeCanvas: React.FC<ThreeCanvasProps> = ({
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 
     container.appendChild(renderer.domElement);
+
+    // 3b. OrbitControls Initialization for Free View Camera Mode
+    const orbitControls = new OrbitControls(camera, renderer.domElement);
+    orbitControls.enableDamping = true;
+    orbitControls.dampingFactor = 0.05;
+    orbitControls.screenSpacePanning = true;
+    orbitControls.minDistance = 5;
+    orbitControls.maxDistance = 1600;
+    orbitControls.maxPolarAngle = Math.PI / 2 - 0.01; // Avoid underground camera inversion
+    orbitControls.rotateSpeed = 0.9;
+    orbitControls.zoomSpeed = 1.2;
+    orbitControls.panSpeed = 1.0;
+    orbitControls.mouseButtons = {
+      LEFT: THREE.MOUSE.ROTATE,
+      MIDDLE: THREE.MOUSE.DOLLY,
+      RIGHT: THREE.MOUSE.PAN,
+    };
+    orbitControls.touches = {
+      ONE: THREE.TOUCH.ROTATE,
+      TWO: THREE.TOUCH.DOLLY_PAN,
+    };
+    renderer.domElement.style.touchAction = 'none';
+    orbitControlsRef.current = orbitControls;
+
+    // When the user starts manipulating the view with OrbitControls, immediately switch to FREE_VIEW
+    orbitControls.addEventListener('start', () => {
+      if (activeModeRef.current !== 'FREE_VIEW') {
+        activeModeRef.current = 'FREE_VIEW';
+        setActiveQuickView('FREE_VIEW');
+        if (onCameraModeChange) onCameraModeChange('FREE_VIEW');
+        if (onUpdateControls) onUpdateControls({ cameraMode: 'FREE_VIEW' });
+      }
+    });
 
     // Studio Environment Reflections
     const pmremGenerator = new THREE.PMREMGenerator(renderer);
@@ -265,17 +317,19 @@ export const ThreeCanvas: React.FC<ThreeCanvasProps> = ({
     };
     populateDrones();
 
-    // 7. Raycasting for Drone Selection
+    // 7. Raycasting for Drone Selection on genuine clicks (< 6px movement)
     const raycaster = new THREE.Raycaster();
     const mouse = new THREE.Vector2();
 
     const onPointerDown = (e: MouseEvent) => {
-      isMouseDownRef.current = true;
-      mouseButtonRef.current = e.button;
-      mousePrevPos.current = { x: e.clientX, y: e.clientY };
+      pointerDownPos.current = { x: e.clientX, y: e.clientY };
+    };
 
-      if (e.button === 0) {
-        const rect = container.getBoundingClientRect();
+    const onPointerUp = (e: MouseEvent) => {
+      const dx = Math.abs(e.clientX - pointerDownPos.current.x);
+      const dy = Math.abs(e.clientY - pointerDownPos.current.y);
+      if (dx < 6 && dy < 6 && e.button === 0) {
+        const rect = renderer.domElement.getBoundingClientRect();
         mouse.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
         mouse.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
 
@@ -294,45 +348,9 @@ export const ThreeCanvas: React.FC<ThreeCanvasProps> = ({
       }
     };
 
-    const onPointerMove = (e: MouseEvent) => {
-      if (!isMouseDownRef.current) return;
-      const dx = e.clientX - mousePrevPos.current.x;
-      const dy = e.clientY - mousePrevPos.current.y;
-      mousePrevPos.current = { x: e.clientX, y: e.clientY };
-
-      if (mouseButtonRef.current === 0) {
-        // Orbit rotate targets smoothly
-        targetAzimuthRef.current -= dx * 0.005;
-        targetPolarRef.current = Math.max(0.04, Math.min(Math.PI / 2 - 0.02, targetPolarRef.current - dy * 0.005));
-        setActiveQuickView('ORBIT_FREE');
-        activeModeRef.current = 'ORBIT_FREE';
-      } else if (mouseButtonRef.current === 2) {
-        // Pan target position
-        const forward = new THREE.Vector3();
-        camera.getWorldDirection(forward);
-        forward.y = 0;
-        forward.normalize();
-        const right = new THREE.Vector3().crossVectors(forward, new THREE.Vector3(0, 1, 0)).normalize();
-
-        targetLookAtRef.current.addScaledVector(right, -dx * 0.35);
-        targetLookAtRef.current.addScaledVector(forward, dy * 0.35);
-        setActiveQuickView('ORBIT_FREE');
-        activeModeRef.current = 'ORBIT_FREE';
-      }
-    };
-
-    const onPointerUp = () => {
-      isMouseDownRef.current = false;
-    };
-
-    const onWheel = (e: WheelEvent) => {
-      e.preventDefault();
-      targetRadiusRef.current = Math.max(25, Math.min(1200, targetRadiusRef.current + e.deltaY * 0.5));
-    };
-
     const onContextMenu = (e: MouseEvent) => e.preventDefault();
 
-    // 7b. Keyboard Navigation Listeners for Free View Exploration
+    // 7b. Keyboard Navigation Listeners for Free View 6-DOF Flight
     const onKeyDown = (e: KeyboardEvent) => {
       if ((e.target as HTMLElement)?.tagName === 'INPUT' || (e.target as HTMLElement)?.tagName === 'TEXTAREA') return;
       keysPressed.current[e.key.toLowerCase()] = true;
@@ -341,11 +359,9 @@ export const ThreeCanvas: React.FC<ThreeCanvasProps> = ({
       keysPressed.current[e.key.toLowerCase()] = false;
     };
 
-    container.addEventListener('mousedown', onPointerDown);
-    window.addEventListener('mousemove', onPointerMove);
-    window.addEventListener('mouseup', onPointerUp);
-    container.addEventListener('wheel', onWheel, { passive: false });
-    container.addEventListener('contextmenu', onContextMenu);
+    renderer.domElement.addEventListener('pointerdown', onPointerDown);
+    renderer.domElement.addEventListener('pointerup', onPointerUp);
+    renderer.domElement.addEventListener('contextmenu', onContextMenu);
     window.addEventListener('keydown', onKeyDown);
     window.addEventListener('keyup', onKeyUp);
 
@@ -389,38 +405,7 @@ export const ThreeCanvas: React.FC<ThreeCanvasProps> = ({
       const leaderId = simulationEngine.currentLeaderId;
       const avoidBuffer = currentControls.avoidBuffer || 4.8;
       const avoidRadius = avoidBuffer / 2; // e.g. 2.4m radius for 4.8m safety envelope
-
-      // 9b. Keyboard WASD 6-DOF Flight in Free View or Orbit Free Mode
-      const isNavMode = activeModeRef.current === 'FREE_VIEW' || activeModeRef.current === 'ORBIT_FREE';
-      if (isNavMode && cameraRef.current) {
-        let fwdAmount = 0;
-        let rightAmount = 0;
-        let upAmount = 0;
-        const flightSpeed = (keysPressed.current['shift'] ? 260 : 120) * dt;
-
-        if (keysPressed.current['w'] || keysPressed.current['arrowup']) fwdAmount += flightSpeed;
-        if (keysPressed.current['s'] || keysPressed.current['arrowdown']) fwdAmount -= flightSpeed;
-        if (keysPressed.current['a'] || keysPressed.current['arrowleft']) rightAmount -= flightSpeed;
-        if (keysPressed.current['d'] || keysPressed.current['arrowright']) rightAmount += flightSpeed;
-        if (keysPressed.current['e'] || keysPressed.current[' ']) upAmount += flightSpeed;
-        if (keysPressed.current['q']) upAmount -= flightSpeed;
-
-        if (fwdAmount !== 0 || rightAmount !== 0 || upAmount !== 0) {
-          if (activeModeRef.current !== 'FREE_VIEW') {
-            activeModeRef.current = 'FREE_VIEW';
-            setActiveQuickView('FREE_VIEW');
-          }
-          const forward = new THREE.Vector3();
-          camera.getWorldDirection(forward);
-          forward.y = 0;
-          forward.normalize();
-          const right = new THREE.Vector3().crossVectors(forward, new THREE.Vector3(0, 1, 0)).normalize();
-
-          targetLookAtRef.current.addScaledVector(forward, fwdAmount);
-          targetLookAtRef.current.addScaledVector(right, rightAmount);
-          targetLookAtRef.current.y = Math.max(5, targetLookAtRef.current.y + upAmount);
-        }
-      }
+      const showSpheres = currentControls.showProximitySpheres !== false;
 
       // 10. Proximity and Collision Buffer Detection
       let alertCount = 0;
@@ -455,7 +440,7 @@ export const ThreeCanvas: React.FC<ThreeCanvasProps> = ({
       conflictLinesMesh.visible = conflictLineIdx > 0;
 
       // 11. Update Drone 3D Models with Conditionally Displayed Semi-Transparent Proximity Spheres
-      // Condition: ONLY displayed when drones are within active avoidBuffer distance of other drones
+      // Condition: ONLY displayed when drones are within active avoidBuffer distance of other drones AND showSpheres is enabled
       simulationEngine.drones.forEach((d) => {
         const d3D = drones3DMap.current.get(d.id);
         if (d3D) {
@@ -485,7 +470,6 @@ export const ThreeCanvas: React.FC<ThreeCanvasProps> = ({
           // Conditionally display semi-transparent proximity sphere ONLY within active avoidBuffer
           let proximityLevel = 0;
           if (minDistance <= avoidBuffer * 1.08) {
-            // Normalized intensity: 0.05 at avoidBuffer edge up to 1.0 at critical breach
             proximityLevel = Math.max(0.05, Math.min(1.0, 1.0 - (minDistance - 1.2) / (avoidBuffer * 1.08 - 1.2)));
             alertCount++;
           }
@@ -503,7 +487,8 @@ export const ThreeCanvas: React.FC<ThreeCanvasProps> = ({
             dt,
             proximityLevel,
             avoidRadius,
-            groundY
+            groundY,
+            showSpheres
           );
         }
       });
@@ -529,48 +514,78 @@ export const ThreeCanvas: React.FC<ThreeCanvasProps> = ({
       envSystem.updateLinks(simulationEngine.drones, currentControls.showLinks);
       envSystem.updateTrails(simulationEngine.drones, currentControls.showTrails);
 
-      // 14. Dynamic Quick-View Camera Tracking
+      // 14. Camera Management: Free View with OrbitControls vs. Preset Telemetry Tracking
       const curMode = activeModeRef.current;
-      const leaderDrone = simulationEngine.drones.find((d) => d.id === leaderId && !d.isFaulted);
+      const leaderDrone = simulationEngine.drones.find((d) => d.id === leaderId && !d.isFaulted) || simulationEngine.drones[0];
       const selectedDroneObj = selectedId ? simulationEngine.drones.find((d) => d.id === selectedId) : null;
       const targetDrone = selectedDroneObj || leaderDrone;
 
-      if (curMode === 'FOLLOW_LEADER' && leaderDrone) {
-        targetLookAtRef.current.set(leaderDrone.position.x, leaderDrone.position.y, leaderDrone.position.z);
-      } else if (curMode === 'CHASE_CAM' && targetDrone) {
-        targetLookAtRef.current.set(targetDrone.position.x, targetDrone.position.y, targetDrone.position.z);
-        targetAzimuthRef.current = targetDrone.heading + Math.PI;
-      } else if (curMode === 'FOLLOW_SELECTED' && selectedDroneObj) {
-        targetLookAtRef.current.set(selectedDroneObj.position.x, selectedDroneObj.position.y, selectedDroneObj.position.z);
+      const isFreeMode = curMode === 'FREE_VIEW' || curMode === 'ORBIT_FREE' || !curMode;
+
+      if (isFreeMode) {
+        // In Free View mode: OrbitControls allows independent camera rotation, zoom, and panning.
+        // WASD / QE keys allow 6-DOF flight through the scene.
+        let fwdAmount = 0;
+        let rightAmount = 0;
+        let upAmount = 0;
+        const flightSpeed = (keysPressed.current['shift'] ? 260 : 120) * dt;
+
+        if (keysPressed.current['w'] || keysPressed.current['arrowup']) fwdAmount += flightSpeed;
+        if (keysPressed.current['s'] || keysPressed.current['arrowdown']) fwdAmount -= flightSpeed;
+        if (keysPressed.current['a'] || keysPressed.current['arrowleft']) rightAmount -= flightSpeed;
+        if (keysPressed.current['d'] || keysPressed.current['arrowright']) rightAmount += flightSpeed;
+        if (keysPressed.current['e'] || keysPressed.current[' ']) upAmount += flightSpeed;
+        if (keysPressed.current['q']) upAmount -= flightSpeed;
+
+        if (fwdAmount !== 0 || rightAmount !== 0 || upAmount !== 0) {
+          const forward = new THREE.Vector3();
+          camera.getWorldDirection(forward);
+          forward.y = 0;
+          forward.normalize();
+          const right = new THREE.Vector3().crossVectors(forward, new THREE.Vector3(0, 1, 0)).normalize();
+
+          const deltaMove = new THREE.Vector3();
+          deltaMove.addScaledVector(forward, fwdAmount);
+          deltaMove.addScaledVector(right, rightAmount);
+          deltaMove.y += upAmount;
+
+          camera.position.add(deltaMove);
+          orbitControls.target.add(deltaMove);
+        }
+
+        orbitControls.update();
+      } else {
+        // Preset and Tracking Modes: compute desired target and camera position directly
+        const targetLookAt = new THREE.Vector3(0, 45, 0);
+        const targetCamPos = new THREE.Vector3(200, 240, 280);
+
+        if (curMode === 'FOLLOW_LEADER' && leaderDrone) {
+          targetLookAt.set(leaderDrone.position.x, leaderDrone.position.y, leaderDrone.position.z);
+          const h = leaderDrone.heading;
+          targetCamPos.set(leaderDrone.position.x - 50 * Math.sin(h), leaderDrone.position.y + 24, leaderDrone.position.z - 50 * Math.cos(h));
+        } else if (curMode === 'CHASE_CAM' && targetDrone) {
+          targetLookAt.set(targetDrone.position.x, targetDrone.position.y, targetDrone.position.z);
+          const h = targetDrone.heading;
+          targetCamPos.set(targetDrone.position.x - 32 * Math.sin(h), targetDrone.position.y + 14, targetDrone.position.z - 32 * Math.cos(h));
+        } else if (curMode === 'FOLLOW_SELECTED' && selectedDroneObj) {
+          targetLookAt.set(selectedDroneObj.position.x, selectedDroneObj.position.y, selectedDroneObj.position.z);
+          targetCamPos.set(selectedDroneObj.position.x + 35, selectedDroneObj.position.y + 28, selectedDroneObj.position.z + 50);
+        } else if (curMode === 'TOP_DOWN') {
+          if (leaderDrone) targetLookAt.set(leaderDrone.position.x, leaderDrone.position.y, leaderDrone.position.z);
+          targetCamPos.set(targetLookAt.x, targetLookAt.y + 440, targetLookAt.z + 0.1);
+        } else if (curMode === 'SIDE_PROFILE') {
+          if (leaderDrone) targetLookAt.set(leaderDrone.position.x, leaderDrone.position.y, leaderDrone.position.z);
+          targetCamPos.set(targetLookAt.x + 360, targetLookAt.y + 15, targetLookAt.z);
+        } else if (curMode === 'ISOMETRIC') {
+          if (leaderDrone) targetLookAt.set(leaderDrone.position.x, leaderDrone.position.y, leaderDrone.position.z);
+          targetCamPos.set(targetLookAt.x + 240, targetLookAt.y + 240, targetLookAt.z + 240);
+        }
+
+        const damp = 1 - Math.exp(-6.0 * dt);
+        orbitControls.target.lerp(targetLookAt, damp);
+        camera.position.lerp(targetCamPos, damp);
+        orbitControls.update();
       }
-
-      // 15. Silky-Smooth Camera Damping
-      // Damping factor: 1 - Math.exp(-6.5 * dt)
-      const damp = 1 - Math.exp(-6.5 * dt);
-
-      cameraRadiusRef.current = THREE.MathUtils.lerp(cameraRadiusRef.current, targetRadiusRef.current, damp);
-      cameraPolarRef.current = THREE.MathUtils.lerp(cameraPolarRef.current, targetPolarRef.current, damp);
-
-      // Shortest-path angular azimuth wrap-around interpolation
-      let diffAz = targetAzimuthRef.current - cameraAzimuthRef.current;
-      while (diffAz < -Math.PI) diffAz += Math.PI * 2;
-      while (diffAz > Math.PI) diffAz -= Math.PI * 2;
-      cameraAzimuthRef.current += diffAz * damp;
-
-      // Damped LookAt position
-      cameraTargetRef.current.lerp(targetLookAtRef.current, damp);
-
-      // Compute camera eye position from spherical coordinates
-      const r = cameraRadiusRef.current;
-      const phi = cameraPolarRef.current;
-      const theta = cameraAzimuthRef.current;
-
-      const eyeX = cameraTargetRef.current.x + r * Math.sin(phi) * Math.sin(theta);
-      const eyeY = cameraTargetRef.current.y + r * Math.cos(phi);
-      const eyeZ = cameraTargetRef.current.z + r * Math.sin(phi) * Math.cos(theta);
-
-      camera.position.set(eyeX, eyeY, eyeZ);
-      camera.lookAt(cameraTargetRef.current);
 
       renderer.render(scene, camera);
 
@@ -579,10 +594,11 @@ export const ThreeCanvas: React.FC<ThreeCanvasProps> = ({
       if (telemetryThrottleTimer > 0.1) {
         telemetryThrottleTimer = 0;
         setNearMissCount(alertCount);
+        const distToTarget = camera.position.distanceTo(orbitControls.target);
         setCameraTelemetry({
-          azimuth: Math.round(((cameraAzimuthRef.current * 180) / Math.PI) % 360),
-          elevation: Math.round(90 - (cameraPolarRef.current * 180) / Math.PI),
-          distance: Math.round(cameraRadiusRef.current),
+          azimuth: Math.round(((Math.atan2(camera.position.x - orbitControls.target.x, camera.position.z - orbitControls.target.z) * 180) / Math.PI + 360) % 360),
+          elevation: Math.round(Math.max(-89, Math.min(89, (Math.asin((camera.position.y - orbitControls.target.y) / Math.max(1, distToTarget)) * 180) / Math.PI))),
+          distance: Math.round(distToTarget),
         });
       }
     };
@@ -592,177 +608,55 @@ export const ThreeCanvas: React.FC<ThreeCanvasProps> = ({
     return () => {
       cancelAnimationFrame(animId);
       window.removeEventListener('resize', handleResize);
-      container.removeEventListener('mousedown', onPointerDown);
-      window.removeEventListener('mousemove', onPointerMove);
-      window.removeEventListener('mouseup', onPointerUp);
-      container.removeEventListener('wheel', onWheel);
-      container.removeEventListener('contextmenu', onContextMenu);
+      renderer.domElement.removeEventListener('pointerdown', onPointerDown);
+      renderer.domElement.removeEventListener('pointerup', onPointerUp);
+      renderer.domElement.removeEventListener('contextmenu', onContextMenu);
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('keyup', onKeyUp);
+      orbitControls.dispose();
       renderer.dispose();
       if (container.contains(renderer.domElement)) {
         container.removeChild(renderer.domElement);
       }
     };
-  }, [onSelectDrone]);
+  }, [onSelectDrone, onCameraModeChange, onUpdateControls]);
 
   return (
     <div className={`relative w-full h-full overflow-hidden select-none ${className}`}>
       {/* Three.js Canvas Container */}
       <div ref={containerRef} className="absolute inset-0 w-full h-full cursor-grab active:cursor-grabbing" />
 
-      {/* Floating Tactical Coordinate Crosshair HUD */}
-      <div className="absolute bottom-3 left-3 pointer-events-none flex items-center gap-2 px-2.5 py-1 rounded bg-[#151F2D]/90 border border-[#2A384A] font-mono text-[11px] text-[#9BAABD] shadow-md z-10">
-        <span className="w-2 h-2 rounded-full bg-[#51dea3]"></span>
-        <span>RENDERING ENGINE: <strong className="text-[#8ad2ff]">THREE.JS (WEBGL 2.0 · 60 FPS)</strong></span>
-        <span className="text-[#2A384A]">|</span>
-        <span>FOV: <strong className="text-[#EAF1F8]">45°</strong></span>
-        <span className="text-[#2A384A]">|</span>
-        <span>ELEVATION REF: <strong className="text-[#51dea3]">AGL WGS84</strong></span>
-        <span className="text-[#2A384A]">|</span>
-        <span className="text-[#9BAABD]">
-          CAM: {cameraTelemetry.distance}m · AZ {cameraTelemetry.azimuth}° · EL {cameraTelemetry.elevation}°
-        </span>
-      </div>
-
-      {/* Quick-View Camera Control Overlay & Proximity Feedback HUD */}
-      <div className="absolute top-3 right-3 z-20 flex flex-col items-end gap-2 pointer-events-auto">
-        {/* Quick View Preset Buttons Toolbar */}
-        <div className="bg-[#101925]/92 border border-[#2A384A] rounded-lg p-1.5 shadow-2xl flex items-center gap-1 font-mono text-xs">
-          <div className="px-2 py-1 text-[10px] text-[#9BAABD] uppercase font-bold flex items-center gap-1 border-r border-[#2A384A] mr-0.5">
-            <span className="material-symbols-outlined text-[14px] text-[#8ad2ff]">videocam</span>
-            <span className="hidden sm:inline">PRESET</span>
-          </div>
-
+      {/* Floating Tactical Coordinate Crosshair HUD (Collapsible in bottom-left corner) */}
+      <div className="absolute bottom-3 left-3 pointer-events-auto flex items-center z-10">
+        {isTelemetryHudCollapsed ? (
           <button
-            onClick={() => handleSelectQuickView('FREE_VIEW')}
-            title="Free View 6-DOF Flight Camera (WASD / QE + Mouse Orbit/Pan)"
-            className={`px-2.5 py-1 rounded text-[11px] font-bold uppercase transition-all flex items-center gap-1.5 cursor-pointer ${
-              activeQuickView === 'FREE_VIEW'
-                ? 'bg-[#51dea3] text-[#0B131E] shadow-md shadow-[#51dea3]/20'
-                : 'bg-[#152335] text-[#9BAABD] hover:text-white hover:bg-[#1C2C3F] border border-[#2A384A]/60'
-            }`}
+            onClick={() => setIsTelemetryHudCollapsed(false)}
+            className="flex items-center gap-1.5 px-2.5 py-1 rounded bg-[#151F2D]/90 border border-[#2A384A] font-mono text-[11px] text-[#9BAABD] hover:text-[#EAF1F8] hover:border-[#8ad2ff] shadow-md transition-all cursor-pointer"
+            title="Expand 3D Coordinate & Telemetry HUD"
           >
-            <span className="material-symbols-outlined text-[14px]">flight</span>
-            <span>Free View</span>
-          </button>
-
-          <button
-            onClick={() => handleSelectQuickView('TOP_DOWN')}
-            title="Top-Down Orthogonal View"
-            className={`px-2.5 py-1 rounded text-[11px] font-bold uppercase transition-all flex items-center gap-1.5 cursor-pointer ${
-              activeQuickView === 'TOP_DOWN'
-                ? 'bg-[#8ad2ff] text-[#0B131E] shadow-md shadow-[#8ad2ff]/20'
-                : 'bg-[#152335] text-[#9BAABD] hover:text-white hover:bg-[#1C2C3F] border border-[#2A384A]/60'
-            }`}
-          >
-            <span className="material-symbols-outlined text-[14px]">layers</span>
-            <span>Top Down</span>
-          </button>
-
-          <button
-            onClick={() => handleSelectQuickView('FOLLOW_LEADER')}
-            title="Smoothly track elected leader drone"
-            className={`px-2.5 py-1 rounded text-[11px] font-bold uppercase transition-all flex items-center gap-1.5 cursor-pointer ${
-              activeQuickView === 'FOLLOW_LEADER'
-                ? 'bg-[#51dea3] text-[#0B131E] shadow-md shadow-[#51dea3]/20'
-                : 'bg-[#152335] text-[#9BAABD] hover:text-white hover:bg-[#1C2C3F] border border-[#2A384A]/60'
-            }`}
-          >
-            <span className="material-symbols-outlined text-[14px]">stars</span>
-            <span>Follow Leader</span>
-          </button>
-
-          <button
-            onClick={() => handleSelectQuickView('SIDE_PROFILE')}
-            title="Side Profile / Vertical Altitude Horizon"
-            className={`px-2.5 py-1 rounded text-[11px] font-bold uppercase transition-all flex items-center gap-1.5 cursor-pointer ${
-              activeQuickView === 'SIDE_PROFILE'
-                ? 'bg-[#F5B84B] text-[#0B131E] shadow-md shadow-[#F5B84B]/20'
-                : 'bg-[#152335] text-[#9BAABD] hover:text-white hover:bg-[#1C2C3F] border border-[#2A384A]/60'
-            }`}
-          >
-            <span className="material-symbols-outlined text-[14px]">height</span>
-            <span>Side Profile</span>
-          </button>
-
-          <button
-            onClick={() => handleSelectQuickView('ISOMETRIC')}
-            title="Isometric 45° Bird's Eye Tactical View"
-            className={`px-2.5 py-1 rounded text-[11px] font-bold uppercase transition-all flex items-center gap-1.5 cursor-pointer ${
-              activeQuickView === 'ISOMETRIC'
-                ? 'bg-[#d2c1ff] text-[#0B131E] shadow-md shadow-[#d2c1ff]/20'
-                : 'bg-[#152335] text-[#9BAABD] hover:text-white hover:bg-[#1C2C3F] border border-[#2A384A]/60'
-            }`}
-          >
-            <span className="material-symbols-outlined text-[14px]">view_in_ar</span>
-            <span>Isometric</span>
-          </button>
-
-          <button
-            onClick={() => handleSelectQuickView('CHASE_CAM')}
-            title="Chase Camera Following Velocity Vector"
-            className={`px-2.5 py-1 rounded text-[11px] font-bold uppercase transition-all flex items-center gap-1.5 cursor-pointer ${
-              activeQuickView === 'CHASE_CAM'
-                ? 'bg-[#8ad2ff] text-[#0B131E] shadow-md shadow-[#8ad2ff]/20'
-                : 'bg-[#152335] text-[#9BAABD] hover:text-white hover:bg-[#1C2C3F] border border-[#2A384A]/60'
-            }`}
-          >
-            <span className="material-symbols-outlined text-[14px]">sports_esports</span>
-            <span>Chase Cam</span>
-          </button>
-
-          <button
-            onClick={() => handleSelectQuickView('ORBIT_FREE')}
-            title="Free Orbit Navigation (Drag to Orbit, Right-Click to Pan)"
-            className={`p-1.5 rounded transition-all cursor-pointer ${
-              activeQuickView === 'ORBIT_FREE'
-                ? 'bg-[#2A384A] text-white'
-                : 'bg-[#152335] text-[#9BAABD] hover:text-white'
-            }`}
-          >
-            <span className="material-symbols-outlined text-[16px]">360</span>
-          </button>
-        </div>
-
-        {/* Free View Navigation Interactive Helper Banner */}
-        {activeQuickView === 'FREE_VIEW' && (
-          <div className="pointer-events-none flex items-center gap-2 px-3 py-1.5 rounded-lg bg-[#101925]/95 border border-[#51dea3]/70 shadow-2xl font-mono text-[11px] text-[#EAF1F8] animate-in fade-in duration-200">
             <span className="w-2 h-2 rounded-full bg-[#51dea3]"></span>
-            <span className="text-[#51dea3] font-bold">FREE VIEW FLIGHT:</span>
-            <span className="flex items-center gap-1">
-              <kbd className="px-1.5 py-0.5 bg-[#1B2838] border border-[#2A384A] rounded text-[10px] text-[#8ad2ff] font-bold">WASD</kbd>
-              <span className="text-[#9BAABD]">Fly</span>
+            <span>HUD</span>
+            <span className="material-symbols-outlined text-[13px]">expand_less</span>
+          </button>
+        ) : (
+          <div className="flex items-center gap-2 px-2.5 py-1 rounded bg-[#151F2D]/90 border border-[#2A384A] font-mono text-[11px] text-[#9BAABD] shadow-md">
+            <span className="w-2 h-2 rounded-full bg-[#51dea3]"></span>
+            <span>RENDERING: <strong className="text-[#8ad2ff]">THREE.JS WEBGL 2.0</strong></span>
+            <span className="text-[#2A384A]">|</span>
+            <span>MODE: <strong className="text-[#51dea3]">{activeQuickView}</strong></span>
+            <span className="text-[#2A384A]">|</span>
+            <span className="text-[#9BAABD]">
+              CAM: {cameraTelemetry.distance}m · AZ {cameraTelemetry.azimuth}° · EL {cameraTelemetry.elevation}°
             </span>
-            <span className="text-[#2A384A]">·</span>
-            <span className="flex items-center gap-1">
-              <kbd className="px-1.5 py-0.5 bg-[#1B2838] border border-[#2A384A] rounded text-[10px] text-[#8ad2ff] font-bold">Q/E</kbd>
-              <span className="text-[#9BAABD]">Alt</span>
-            </span>
-            <span className="text-[#2A384A]">·</span>
-            <span className="flex items-center gap-1">
-              <kbd className="px-1.5 py-0.5 bg-[#1B2838] border border-[#2A384A] rounded text-[10px] text-[#8ad2ff] font-bold">Shift</kbd>
-              <span className="text-[#9BAABD]">Boost</span>
-            </span>
-            <span className="text-[#2A384A]">·</span>
-            <span className="text-[#9BAABD]">Drag Look / Pan</span>
+            <button
+              onClick={() => setIsTelemetryHudCollapsed(true)}
+              className="ml-1 text-[#9BAABD] hover:text-white transition-colors cursor-pointer"
+              title="Minimize HUD"
+            >
+              <span className="material-symbols-outlined text-[14px]">remove</span>
+            </button>
           </div>
         )}
-
-        {/* Proximity Safety Radar & Buffer Chip */}
-        <div className="bg-[#101925]/92 border border-[#2A384A] rounded-md px-3 py-1.5 text-[10px] font-mono flex items-center gap-2.5 shadow-lg">
-          <span
-            className={`w-2 h-2 rounded-full ${
-              nearMissCount > 0 ? 'bg-[#F06B72]' : 'bg-[#51dea3]'
-            }`}
-          ></span>
-          <span className="text-[#9BAABD] font-bold">PROXIMITY RADAR:</span>
-          <span className="text-white font-bold">{controls.avoidBuffer || 4.8}m COLLISION BUFFER</span>
-          <span className="text-[#2A384A]">|</span>
-          <span className={nearMissCount > 0 ? 'text-[#F06B72] font-bold' : 'text-[#51dea3]'}>
-            {nearMissCount > 0 ? `${nearMissCount} BUFFER CONFLICTS ACTIVE` : 'CLEAR AIRSPACE'}
-          </span>
-        </div>
       </div>
     </div>
   );

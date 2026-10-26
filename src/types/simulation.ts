@@ -58,6 +58,8 @@ export interface ObstacleObject {
   radius?: number;
   repulsionBuffer: number;
   hazardColor: string;
+  style?: 'glass_skyscraper' | 'stepped_deco' | 'helipad_commercial' | 'beveled_tower' | 'cylindrical_rotunda' | 'twin_tower_north' | 'twin_tower_south' | 'storage_tank' | 'wind_turbine' | 'granite_peak' | string;
+  architecture?: string;
 }
 
 export interface ScenarioConfig {
@@ -146,6 +148,7 @@ export interface SimulationControlState {
   showDropLines: boolean;
   showCoverage: boolean;
   showObstacleBounds: boolean;
+  showProximitySpheres: boolean;
   cameraMode: CameraMode;
   selectedDroneId: number | null;
   viewportView: '3D WORLD' | 'SPLIT' | 'TACTICAL';

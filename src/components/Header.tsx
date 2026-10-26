@@ -9,6 +9,7 @@ interface HeaderProps {
   llmModelName: string;
   onToggleView: (view: '3D WORLD' | 'SPLIT' | 'TACTICAL') => void;
   onOpenSettings: () => void;
+  onUpdateControls?: (updates: Partial<SimulationControlState>) => void;
 }
 
 export const Header: React.FC<HeaderProps> = ({
@@ -19,6 +20,7 @@ export const Header: React.FC<HeaderProps> = ({
   llmModelName,
   onToggleView,
   onOpenSettings,
+  onUpdateControls,
 }) => {
   return (
     <header className="fixed top-0 left-0 right-0 h-14 bg-[#101925]/95 backdrop-blur-md z-50 flex items-center justify-between px-5 border-b border-[#2A384A] shadow-[0_4px_20px_rgba(0,0,0,0.5)] select-none">
@@ -39,7 +41,7 @@ export const Header: React.FC<HeaderProps> = ({
               </span>
             </span>
             <span className="font-mono text-[9px] text-[#9BAABD] tracking-widest uppercase">
-              AUTONOMOUS SWARM DIGITAL TWIN v1.4-RC2
+              AUTONOMOUS SWARM DIGITAL TWIN v1.4
             </span>
           </div>
         </div>
@@ -48,7 +50,7 @@ export const Header: React.FC<HeaderProps> = ({
 
         <div className="flex items-center gap-2 bg-[#151F2D] px-3 py-1 rounded border border-[#2A384A]">
           <span className="font-mono text-[10px] text-[#9BAABD] tracking-wider font-semibold">MISSION</span>
-          <span className="font-mono text-[11px] text-[#8ad2ff] font-medium truncate max-w-[200px]">
+          <span className="font-mono text-[11px] text-[#8ad2ff] font-medium truncate max-w-[170px]">
             {activeScenarioName}
           </span>
         </div>
@@ -61,61 +63,41 @@ export const Header: React.FC<HeaderProps> = ({
         </div>
       </div>
 
-      {/* Central Telemetry KPIs */}
-      <div className="hidden xl:flex items-center gap-3 flex-shrink-0">
-        <div className="flex items-center gap-3 bg-[#151F2D] px-3 py-1 rounded border border-[#2A384A]">
-          <div className="flex flex-col">
-            <span className="font-mono text-[10px] text-[#9BAABD] tracking-wider">SIM TICK</span>
-            <span className="font-mono text-[11px] text-[#EAF1F8] font-medium">
-              {simTimeFormatted} <span className="text-[#9BAABD]">({metrics.activeCount})</span>
-            </span>
-          </div>
-
-          <div className="h-5 w-px bg-[#2A384A]"></div>
-
-          <div className="flex flex-col">
-            <span className="font-mono text-[10px] text-[#9BAABD] tracking-wider">AIRBORNE</span>
-            <span className="font-mono text-[11px] text-[#51dea3] font-semibold">
-              {metrics.activeCount} / {metrics.totalCount}
-            </span>
-          </div>
-
-          <div className="h-5 w-px bg-[#2A384A]"></div>
-
-          <div className="flex flex-col">
-            <span className="font-mono text-[10px] text-[#9BAABD] tracking-wider">COVERAGE</span>
-            <span className="font-mono text-[11px] text-[#8ad2ff] font-medium">
-              {metrics.coverageRatio}%
-            </span>
-          </div>
-
-          <div className="h-5 w-px bg-[#2A384A]"></div>
-
-          <div className="flex flex-col">
-            <span className="font-mono text-[10px] text-[#9BAABD] tracking-wider">COLLISIONS</span>
-            <span className="font-mono text-[11px] text-[#51dea3] font-medium">
-              {metrics.collisionCount}
-            </span>
-          </div>
-        </div>
-
-        {/* Bridge & LLM Engine Heartbeat */}
-        <div className="flex items-center gap-3 bg-[#151F2D] px-3 py-1 rounded border border-[#2A384A]">
+      {/* Central Proximity Sensor & Collision Radar Hub (Placed prominently in header, clean & non-overlapping) */}
+      <div className="hidden md:flex items-center gap-2 flex-shrink-0">
+        <div className="bg-[#151F2D] px-3.5 py-1.5 rounded-lg border border-[#2A384A] flex items-center gap-3 font-mono text-[11px] shadow-sm">
+          <span
+            className={`w-2.5 h-2.5 rounded-full ${
+              (metrics.nearMissesCount || 0) > 0 ? 'bg-[#F06B72] animate-ping' : 'bg-[#51dea3]'
+            }`}
+          ></span>
           <div className="flex items-center gap-1.5">
-            <span className="w-1.5 h-1.5 rounded-full bg-[#51dea3]"></span>
-            <span className="font-mono text-[10px] text-[#9BAABD] tracking-wider">C++ BRIDGE</span>
-            <span className="font-mono text-[11px] text-[#EAF1F8]">9002/ws · 18ms</span>
+            <span className="text-[#9BAABD] font-bold tracking-wider">PROXIMITY RADAR:</span>
+            <span className="text-[#EAF1F8] font-bold">{controls.avoidBuffer || 4.8}m BUFFER</span>
           </div>
-
-          <div className="h-4 w-px bg-[#2A384A]"></div>
-
-          <div className="flex items-center gap-1.5">
-            <span className="w-1.5 h-1.5 rounded-full bg-[#d2c1ff] animate-pulse"></span>
-            <span className="font-mono text-[10px] text-[#d2c1ff] tracking-wider">LLM</span>
-            <span className="font-mono text-[11px] text-[#d2c1ff] font-medium uppercase">
-              {llmModelName}
-            </span>
-          </div>
+          <span className="text-[#2A384A]">|</span>
+          <span className={(metrics.nearMissesCount || 0) > 0 ? 'text-[#F06B72] font-bold' : 'text-[#51dea3] font-semibold'}>
+            {(metrics.nearMissesCount || 0) > 0 ? `${metrics.nearMissesCount} BUFFER CONFLICTS ACTIVE` : 'CLEAR AIRSPACE'}
+          </span>
+          {onUpdateControls && (
+            <>
+              <span className="text-[#2A384A]">|</span>
+              <button
+                onClick={() => onUpdateControls({ showProximitySpheres: controls.showProximitySpheres === false ? true : false })}
+                className={`px-2.5 py-0.5 rounded text-[10px] font-mono font-bold transition-all border flex items-center gap-1 cursor-pointer ${
+                  controls.showProximitySpheres !== false
+                    ? 'bg-[#ef4444]/20 border-[#ef4444]/60 text-[#ef4444]'
+                    : 'bg-[#101925] border-[#2A384A] text-[#9BAABD] hover:text-white'
+                }`}
+                title="Toggle Red Proximity Collision Spheres in 3D scene"
+              >
+                <span className="material-symbols-outlined text-[13px]">
+                  {controls.showProximitySpheres !== false ? 'shield' : 'shield_with_heart'}
+                </span>
+                <span>SPHERES: {controls.showProximitySpheres !== false ? 'ON' : 'OFF'}</span>
+              </button>
+            </>
+          )}
         </div>
       </div>
 

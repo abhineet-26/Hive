@@ -87,31 +87,66 @@ export function generateScenarioObstacles(scenarioId: string): ObstacleObject[] 
   const obstacles: ObstacleObject[] = [];
 
   if (scenarioId === 'GRID-07') {
-    // Urban buildings grid
-    const cols = [-260, -130, 0, 130, 260];
-    const rows = [-260, -130, 0, 130, 260];
-    let idx = 1;
-    for (const cx of cols) {
-      for (const cz of rows) {
-        // Skip central plaza
-        if (Math.abs(cx) < 80 && Math.abs(cz) < 80) continue;
-        const h = 40 + Math.abs((cx * 13 + cz * 7) % 70);
-        const w = 45 + Math.abs((cx * 3) % 25);
-        const d = 45 + Math.abs((cz * 5) % 25);
-        obstacles.push({
-          id: `BLD-CAN-${String(idx).padStart(2, '0')}`,
-          name: `Urban Tower #${idx}`,
-          type: 'box',
-          position: { x: cx, y: h / 2, z: cz },
-          size: { x: w, y: h, z: d },
-          repulsionBuffer: 12.0,
-          hazardColor: '#45b9f4'
-        });
-        idx++;
-        if (obstacles.length >= 48) break;
-      }
-      if (obstacles.length >= 48) break;
-    }
+    // Realistic Urban City Layout with Defined Street Corridors and Architecture
+    // Blocks sit within street grid: Avenues at X = ±280, ±140, 0; Streets at Z = ±280, ±140, 0
+    const cityBuildings: Array<{
+      id: string;
+      name: string;
+      type: 'box' | 'cylinder';
+      x: number;
+      z: number;
+      w: number;
+      h: number;
+      d: number;
+      radius?: number;
+      style: string;
+    }> = [
+      // Core Inner Ring Buildings (surrounding Central Park at X: 15..125, Z: 15..125)
+      { id: 'BLD-GLS-01', name: 'Apex Glass Tower', type: 'box', x: -70, z: 70, w: 54, h: 120, d: 54, style: 'glass_skyscraper' },
+      { id: 'BLD-DEC-01', name: 'Metropolitan Art-Deco', type: 'box', x: 70, z: -70, w: 52, h: 96, d: 52, style: 'stepped_deco' },
+      { id: 'BLD-HLP-01', name: 'Civic Center & Helipad', type: 'box', x: -70, z: -70, w: 54, h: 46, d: 54, style: 'helipad_commercial' },
+
+      // East Corporate District
+      { id: 'BLD-BEV-01', name: 'Prism Financial Tower', type: 'box', x: 210, z: 70, w: 50, h: 84, d: 50, style: 'beveled_tower' },
+      { id: 'BLD-TWN-01', name: 'Solaris Skybridge North', type: 'box', x: 210, z: -92, w: 34, h: 88, d: 34, style: 'twin_tower_north' },
+      { id: 'BLD-TWN-02', name: 'Solaris Skybridge South', type: 'box', x: 210, z: -48, w: 34, h: 88, d: 34, style: 'twin_tower_south' },
+
+      // West District
+      { id: 'BLD-ROT-01', name: 'Grand Horizon Rotunda', type: 'cylinder', x: -210, z: 70, w: 50, h: 78, d: 50, radius: 25, style: 'cylindrical_rotunda' },
+      { id: 'BLD-DEC-02', name: 'Vanguard Headquarters', type: 'box', x: -210, z: -70, w: 52, h: 88, d: 52, style: 'stepped_deco' },
+
+      // North Avenue Skyscraper Corridor (Z = 210)
+      { id: 'BLD-GLS-02', name: 'Cyberdyne Plaza', type: 'box', x: -210, z: 210, w: 52, h: 105, d: 52, style: 'glass_skyscraper' },
+      { id: 'BLD-HLP-02', name: 'St. Jude Medical Wing', type: 'box', x: -70, z: 210, w: 54, h: 52, d: 54, style: 'helipad_commercial' },
+      { id: 'BLD-DEC-03', name: 'Northgate Spire', type: 'box', x: 70, z: 210, w: 48, h: 92, d: 48, style: 'stepped_deco' },
+      { id: 'BLD-BEV-02', name: 'Vertex Corporate Center', type: 'box', x: 210, z: 210, w: 50, h: 76, d: 50, style: 'beveled_tower' },
+
+      // South Avenue District (Z = -210)
+      { id: 'BLD-ROT-02', name: 'Emperor Hotel Tower', type: 'cylinder', x: -210, z: -210, w: 46, h: 70, d: 46, radius: 23, style: 'cylindrical_rotunda' },
+      { id: 'BLD-GLS-03', name: 'Nexus Telecom Tower', type: 'box', x: -70, z: -210, w: 50, h: 110, d: 50, style: 'glass_skyscraper' },
+      { id: 'BLD-HLP-03', name: 'Federal Maritime Office', type: 'box', x: 70, z: -210, w: 56, h: 44, d: 56, style: 'helipad_commercial' },
+      { id: 'BLD-DEC-04', name: 'Southgate Landmark', type: 'box', x: 210, z: -210, w: 48, h: 82, d: 48, style: 'stepped_deco' },
+
+      // Outer Perimeter Supporting Blocks
+      { id: 'BLD-MID-01', name: 'Westfield Commerce', type: 'box', x: -330, z: 70, w: 42, h: 38, d: 42, style: 'helipad_commercial' },
+      { id: 'BLD-MID-02', name: 'Eastside Innovation Hub', type: 'box', x: 330, z: 70, w: 42, h: 42, d: 42, style: 'beveled_tower' },
+      { id: 'BLD-MID-03', name: 'North Pier Highrise', type: 'box', x: 70, z: 330, w: 44, h: 62, d: 44, style: 'glass_skyscraper' },
+      { id: 'BLD-MID-04', name: 'South Rail Logistics', type: 'box', x: -70, z: -330, w: 46, h: 36, d: 46, style: 'helipad_commercial' }
+    ];
+
+    cityBuildings.forEach((b) => {
+      obstacles.push({
+        id: b.id,
+        name: b.name,
+        type: b.type,
+        position: { x: b.x, y: b.h / 2, z: b.z },
+        size: { x: b.w, y: b.h, z: b.d },
+        radius: b.radius,
+        repulsionBuffer: 12.0,
+        hazardColor: '#45b9f4',
+        style: b.style
+      });
+    });
   } else if (scenarioId === 'IND-TF3') {
     // Industrial storage tanks and towers
     let idx = 1;
