@@ -1,0 +1,346 @@
+import React, { useState } from 'react';
+import { SCENARIO_CATALOG } from '../../simulation/scenarios';
+import { simulationEngine } from '../../simulation/engine';
+import { ScenarioId } from '../../types/simulation';
+
+interface EnvironmentViewProps {
+  activeScenarioId: ScenarioId;
+  onSelectScenario: (id: ScenarioId) => void;
+}
+
+export const EnvironmentView: React.FC<EnvironmentViewProps> = ({
+  activeScenarioId,
+  onSelectScenario,
+}) => {
+  const current = SCENARIO_CATALOG[activeScenarioId] || SCENARIO_CATALOG['GRID-07'];
+
+  const [windSpeed, setWindSpeed] = useState(current.windSpeed);
+  const [windBearing, setWindBearing] = useState(current.windBearing);
+  const [gustTurbulence, setGustTurbulence] = useState(3.8);
+  const [solarLux, setSolarLux] = useState(current.ambientLux);
+  const [fogMode, setFogMode] = useState<'CLEAR' | 'SMOKE' | 'DENSE'>('SMOKE');
+  const [precipitation, setPrecipitation] = useState<'DRY' | 'LIGHT' | 'DOWNPOUR'>('LIGHT');
+  const [thermalConvection, setThermalConvection] = useState(true);
+  const [deploySuccess, setDeploySuccess] = useState(false);
+
+  const handleDeployToEngine = () => {
+    simulationEngine.initScenario(activeScenarioId);
+    simulationEngine.addEvent('INFO', 'SIM-CORE', 'HOST-DAEMON', `Environment parameters deployed: Wind ${windSpeed} m/s @ ${windBearing}°, ${fogMode} fog, ${precipitation} precipitation.`);
+    setDeploySuccess(true);
+    setTimeout(() => setDeploySuccess(false), 2000);
+  };
+
+  return (
+    <div className="flex flex-col w-full h-[calc(100vh-3.5rem)] overflow-y-auto bg-[#0e141c] text-[#EAF1F8] p-4 gap-3 select-none">
+      {/* Top Banner & Technical Constants */}
+      <div className="p-3 bg-[#151F2D] rounded border border-[#2A384A] flex flex-col md:flex-row md:items-center justify-between gap-3 shadow-md">
+        <div className="flex flex-col gap-0.5">
+          <div className="flex items-center gap-2">
+            <span className="w-2 h-2 rounded-full bg-[#51dea3] animate-pulse"></span>
+            <span className="font-mono text-[11px] text-[#51dea3] font-bold">C++ SIMENGINE AUTHORITATIVE</span>
+            <span className="font-mono text-[12px] text-[#EAF1F8] font-semibold">
+              MISSION BOUNDS: 1,000m × 1,000m × 250m CEILING
+            </span>
+          </div>
+          <div className="flex items-center gap-3 font-mono text-[10px] text-[#9BAABD]">
+            <span>COORDINATE REF: <strong className="text-[#8ad2ff]">WGS84 [GRID-07: 37.7749°N, -122.4194°W]</strong></span>
+            <span>GRAVITY (g): <strong className="text-[#EAF1F8]">9.80665 m/s²</strong></span>
+            <span>INTEGRATION: <strong className="text-[#51dea3]">dt = 0.005s (200Hz)</strong></span>
+          </div>
+        </div>
+
+        <div className="flex items-center gap-2">
+          <button
+            onClick={() => {
+              setWindSpeed(8.4);
+              setWindBearing(45);
+              setGustTurbulence(3.8);
+            }}
+            className="px-2.5 py-1.5 bg-[#101925] border border-[#2A384A] hover:border-[#8ad2ff]/40 text-[#9BAABD] rounded font-mono text-[10px] transition-colors"
+          >
+            RESET DEFAULTS
+          </button>
+          <button
+            onClick={handleDeployToEngine}
+            className={`px-3.5 py-1.5 rounded font-mono text-[10px] font-bold shadow-md transition-all flex items-center gap-1.5 ${
+              deploySuccess ? 'bg-[#51dea3] text-[#003824]' : 'bg-[#45b9f4] text-[#00344b] hover:brightness-110'
+            }`}
+          >
+            <span className="material-symbols-outlined text-[14px]">
+              {deploySuccess ? 'check_circle' : 'rocket_launch'}
+            </span>
+            {deploySuccess ? 'DEPLOYED TO ENGINE' : 'DEPLOY ENVIRONMENT TO ENGINE'}
+          </button>
+        </div>
+      </div>
+
+      {/* Main Grid: Left Catalog, Right Environmental Physics */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-3">
+        {/* Left: Scenario Archetype Catalog (5 cols) */}
+        <div className="lg:col-span-5 flex flex-col gap-2.5">
+          <div className="flex items-center justify-between pb-1 border-b border-[#2A384A]">
+            <div className="flex items-center gap-1.5 font-mono text-[11px] font-bold text-[#EAF1F8]">
+              <span className="material-symbols-outlined text-[16px] text-[#8ad2ff]">map</span>
+              Scenario Archetype Catalog
+            </div>
+            <span className="font-mono text-[9px] text-[#9BAABD]">5 VALIDATED PROFILES</span>
+          </div>
+
+          <div className="flex flex-col gap-2">
+            {Object.values(SCENARIO_CATALOG).map((sc) => {
+              const isActive = activeScenarioId === sc.id;
+              return (
+                <div
+                  key={sc.id}
+                  onClick={() => onSelectScenario(sc.id)}
+                  className={`p-3 rounded border cursor-pointer transition-all flex flex-col gap-1.5 ${
+                    isActive
+                      ? 'bg-[#1B2838] border-[#8ad2ff] shadow-md'
+                      : 'bg-[#151F2D] border-[#2A384A] hover:border-[#8ad2ff]/40'
+                  }`}
+                >
+                  <div className="flex items-center justify-between">
+                    <span className="font-mono text-[12px] font-bold text-[#EAF1F8]">
+                      {sc.name}
+                    </span>
+                    {isActive ? (
+                      <span className="px-1.5 py-0.5 rounded bg-[#51dea3]/20 text-[#51dea3] font-mono text-[9px] font-bold border border-[#51dea3]/40">
+                        CURRENT LIVE MISSION
+                      </span>
+                    ) : (
+                      <span className="px-1.5 py-0.5 rounded bg-[#101925] text-[#9BAABD] font-mono text-[9px]">
+                        READY
+                      </span>
+                    )}
+                  </div>
+
+                  <p className="font-sans text-[11px] text-[#9BAABD] leading-snug">
+                    {sc.description}
+                  </p>
+
+                  <div className="flex items-center justify-between pt-1 border-t border-[#2A384A]/60 font-mono text-[9px] text-[#9BAABD]">
+                    <span>OBSTACLES: <strong className="text-[#8ad2ff]">{sc.obstaclesCount} Hulls</strong></span>
+                    <span>DIFFICULTY: <strong className="text-[#F5B84B]">{sc.difficulty}</strong></span>
+                    <span>RF QUALITY: <strong className="text-[#51dea3]">{sc.rfQuality}</strong></span>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Right: Dynamics & Constraints (7 cols) */}
+        <div className="lg:col-span-7 flex flex-col gap-3">
+          {/* Atmospheric & Aerodynamic Dynamics */}
+          <div className="p-3 bg-[#151F2D] rounded border border-[#2A384A] flex flex-col gap-2.5">
+            <div className="flex items-center justify-between pb-1.5 border-b border-[#2A384A]">
+              <div className="flex items-center gap-1.5 font-mono text-[11px] font-bold text-[#EAF1F8]">
+                <span className="material-symbols-outlined text-[16px] text-[#8ad2ff]">air</span>
+                Atmospheric & Aerodynamic Dynamics
+              </div>
+              <span className="font-mono text-[9px] text-[#51dea3] bg-[#51dea3]/10 px-1.5 py-0.5 rounded">
+                NAVIER-STOKES 2.5D
+              </span>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-12 gap-3 items-center">
+              {/* Wind Bearing Compass Dial (4 cols) */}
+              <div className="md:col-span-4 flex flex-col items-center justify-center p-2 bg-[#101925] rounded border border-[#2A384A]">
+                <div className="relative w-24 h-24 flex items-center justify-center">
+                  <div className="absolute inset-0 rounded-full border border-[#2A384A] flex items-center justify-center">
+                    <span className="absolute top-1 text-[8px] font-mono text-[#9BAABD]">N</span>
+                    <span className="absolute right-1 text-[8px] font-mono text-[#9BAABD]">E</span>
+                    <span className="absolute bottom-1 text-[8px] font-mono text-[#9BAABD]">S</span>
+                    <span className="absolute left-1 text-[8px] font-mono text-[#9BAABD]">W</span>
+                  </div>
+                  {/* Rotating needle */}
+                  <div
+                    className="w-1 h-16 bg-[#8ad2ff] rounded transition-transform duration-300"
+                    style={{ transform: `rotate(${windBearing}deg)` }}
+                  ></div>
+                  <div className="w-2.5 h-2.5 rounded-full bg-[#8ad2ff] z-10"></div>
+                </div>
+                <span className="font-mono text-[10px] text-[#8ad2ff] font-bold mt-1">
+                  BEARING: {String(windBearing).padStart(3, '0')}° ({windBearing > 0 && windBearing < 90 ? 'NE' : windBearing < 180 ? 'SE' : windBearing < 270 ? 'SW' : 'NW'})
+                </span>
+              </div>
+
+              {/* Wind Sliders (8 cols) */}
+              <div className="md:col-span-8 flex flex-col gap-2">
+                <div className="flex flex-col gap-1">
+                  <div className="flex items-center justify-between font-mono text-[10px]">
+                    <span className="text-[#9BAABD]">MEAN WIND VELOCITY</span>
+                    <span className="text-[#8ad2ff] font-bold">{windSpeed.toFixed(1)} m/s (~{(windSpeed * 1.94).toFixed(1)} kts)</span>
+                  </div>
+                  <input
+                    type="range"
+                    min="0"
+                    max="25"
+                    step="0.5"
+                    value={windSpeed}
+                    onChange={(e) => setWindSpeed(parseFloat(e.target.value))}
+                    className="accent-[#8ad2ff] bg-[#101925] h-1.5 rounded cursor-pointer"
+                  />
+                  <div className="flex justify-between font-mono text-[8px] text-[#9BAABD]">
+                    <span>0 (CALM)</span>
+                    <span>10 (MODERATE)</span>
+                    <span>20 (GALE FORCE)</span>
+                  </div>
+                </div>
+
+                <div className="flex flex-col gap-1">
+                  <div className="flex items-center justify-between font-mono text-[10px]">
+                    <span className="text-[#9BAABD]">GUST TURBULENCE (DRYDEN MODEL)</span>
+                    <span className="text-[#F5B84B] font-bold">±{gustTurbulence.toFixed(1)} m/s variance</span>
+                  </div>
+                  <input
+                    type="range"
+                    min="0"
+                    max="10"
+                    step="0.2"
+                    value={gustTurbulence}
+                    onChange={(e) => setGustTurbulence(parseFloat(e.target.value))}
+                    className="accent-[#F5B84B] bg-[#101925] h-1.5 rounded cursor-pointer"
+                  />
+                </div>
+
+                <div className="flex items-center justify-between pt-1 font-mono text-[9px] text-[#9BAABD]">
+                  <span>AIR DENSITY: <strong className="text-[#EAF1F8]">1.225 kg/m³ STD ISA</strong></span>
+                  <label className="flex items-center gap-1.5 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={thermalConvection}
+                      onChange={(e) => setThermalConvection(e.target.checked)}
+                      className="accent-[#51dea3]"
+                    />
+                    <span className="text-[#EAF1F8]">THERMAL CONVECTION (+3.2 m/s Plumes)</span>
+                  </label>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          {/* Ephemeris, Particulate & Optical Constraints */}
+          <div className="p-3 bg-[#151F2D] rounded border border-[#2A384A] flex flex-col gap-2">
+            <div className="flex items-center justify-between pb-1 border-b border-[#2A384A]">
+              <span className="font-mono text-[11px] font-bold text-[#EAF1F8] flex items-center gap-1.5">
+                <span className="material-symbols-outlined text-[16px] text-[#F5B84B]">wb_sunny</span>
+                Ephemeris, Particulate & Optical Constraints
+              </span>
+              <span className="font-mono text-[9px] text-[#9BAABD]">RAYLEIGH MULTISCATTER</span>
+            </div>
+
+            <div className="grid grid-cols-3 gap-2">
+              <div className="p-2 bg-[#101925] rounded border border-[#2A384A] flex flex-col gap-1">
+                <span className="font-mono text-[9px] text-[#9BAABD]">SOLAR TIME & LUX</span>
+                <span className="font-mono text-[12px] text-[#F5B84B] font-bold">
+                  14:26 UTC · {solarLux.toLocaleString()} LUX
+                </span>
+                <input
+                  type="range"
+                  min="20000"
+                  max="120000"
+                  step="5000"
+                  value={solarLux}
+                  onChange={(e) => setSolarLux(parseInt(e.target.value))}
+                  className="accent-[#F5B84B] bg-[#151F2D] h-1 rounded cursor-pointer mt-1"
+                />
+              </div>
+
+              <div className="p-2 bg-[#101925] rounded border border-[#2A384A] flex flex-col gap-1">
+                <span className="font-mono text-[9px] text-[#9BAABD]">ATMOSPHERIC FOG</span>
+                <div className="grid grid-cols-3 gap-1 mt-1">
+                  {(['CLEAR', 'SMOKE', 'DENSE'] as const).map((m) => (
+                    <button
+                      key={m}
+                      onClick={() => setFogMode(m)}
+                      className={`py-1 rounded font-mono text-[9px] font-semibold ${
+                        fogMode === m ? 'bg-[#45b9f4] text-[#00344b]' : 'bg-[#151F2D] text-[#9BAABD]'
+                      }`}
+                    >
+                      {m}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="p-2 bg-[#101925] rounded border border-[#2A384A] flex flex-col gap-1">
+                <span className="font-mono text-[9px] text-[#9BAABD]">PRECIPITATION / DRAG</span>
+                <div className="grid grid-cols-3 gap-1 mt-1">
+                  {(['DRY', 'LIGHT', 'DOWNPOUR'] as const).map((p) => (
+                    <button
+                      key={p}
+                      onClick={() => setPrecipitation(p)}
+                      className={`py-1 rounded font-mono text-[9px] font-semibold ${
+                        precipitation === p ? 'bg-[#51dea3] text-[#003824]' : 'bg-[#151F2D] text-[#9BAABD]'
+                      }`}
+                    >
+                      {p}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </div>
+          </div>
+
+          {/* Spatial Collision Geometry & Geofencing Table */}
+          <div className="p-3 bg-[#151F2D] rounded border border-[#2A384A] flex flex-col gap-2">
+            <div className="flex items-center justify-between pb-1 border-b border-[#2A384A]">
+              <span className="font-mono text-[11px] font-bold text-[#EAF1F8] flex items-center gap-1.5">
+                <span className="material-symbols-outlined text-[16px] text-[#8ad2ff]">grid_guides</span>
+                Spatial Collision Geometry & Geofencing Table
+              </span>
+              <span className="font-mono text-[9px] text-[#51dea3] bg-[#51dea3]/10 px-1.5 py-0.5 rounded">
+                BVH TREE ACTIVE
+              </span>
+            </div>
+
+            <div className="overflow-x-auto max-h-44">
+              <table className="w-full text-left font-mono text-[10px] border-collapse">
+                <thead className="bg-[#101925] text-[#9BAABD] text-[9px]">
+                  <tr>
+                    <th className="p-1.5">HULL ID</th>
+                    <th className="p-1.5">TYPE</th>
+                    <th className="p-1.5">BOUNDS (X, Y, Z)</th>
+                    <th className="p-1.5">AVOID BUFFER</th>
+                    <th className="p-1.5 text-right">STATE</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[#2A384A]/40 text-[#EAF1F8]">
+                  <tr>
+                    <td className="p-1.5 font-bold text-[#F06B72]">NFZ-CYL-ALPHA</td>
+                    <td className="p-1.5 text-[#9BAABD]">Cylindrical NFZ (Hospital)</td>
+                    <td className="p-1.5">R: 85m | H: 250m</td>
+                    <td className="p-1.5 text-[#8ad2ff]">25.0m Repulsion</td>
+                    <td className="p-1.5 text-right font-bold text-[#F06B72]">HARD CEILING</td>
+                  </tr>
+                  <tr>
+                    <td className="p-1.5 font-bold text-[#8ad2ff]">BLD-CAN-TOWER-08</td>
+                    <td className="p-1.5 text-[#9BAABD]">Extruded Convex Prism</td>
+                    <td className="p-1.5">45m × 40m × 165m</td>
+                    <td className="p-1.5 text-[#8ad2ff]">12.0m Dynamic</td>
+                    <td className="p-1.5 text-right font-semibold text-[#51dea3]">COLLIDABLE</td>
+                  </tr>
+                  <tr>
+                    <td className="p-1.5 font-bold text-[#8ad2ff]">BLD-CAN-CORE-02</td>
+                    <td className="p-1.5 text-[#9BAABD]">High-Rise Concrete Mass</td>
+                    <td className="p-1.5">60m × 55m × 210m</td>
+                    <td className="p-1.5 text-[#8ad2ff]">15.0m Dynamic</td>
+                    <td className="p-1.5 text-right font-semibold text-[#51dea3]">COLLIDABLE</td>
+                  </tr>
+                  <tr>
+                    <td className="p-1.5 font-bold text-[#F5B84B]">CRANE-JIB-ROTARY</td>
+                    <td className="p-1.5 text-[#9BAABD]">Kinetic Mast & Boom</td>
+                    <td className="p-1.5">8m × 65m × 180m</td>
+                    <td className="p-1.5 text-[#F5B84B]">20.0m Sweep</td>
+                    <td className="p-1.5 text-right font-semibold text-[#F5B84B]">DYNAMIC</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+};

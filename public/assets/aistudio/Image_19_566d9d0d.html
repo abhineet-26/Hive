@@ -1,0 +1,550 @@
+<!DOCTYPE html>
+
+<html class="dark" lang="en"><head><meta charset="utf-8"/><meta content="width=device-width, initial-scale=1.0" name="viewport"/><meta content="web_dashboard" name="shell-type"/><link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@20..48,100..700,0..1,-50..200" rel="stylesheet"/><link href="https://fonts.googleapis.com" rel="preconnect"/><link crossorigin="" href="https://fonts.gstatic.com" rel="preconnect"/><link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@400;500;600&amp;display=swap" rel="stylesheet"/>
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=swap" rel="stylesheet"/><style>@layer base{html,body{margin:0;padding:0;}body{overscroll-behavior:none;}main>:first-child{margin-top:0!important;}main>:last-child{margin-bottom:0!important;}}::-webkit-scrollbar{display:none;}</style><script src="https://cdn.tailwindcss.com"></script><script id="tailwind-config">tailwind.config={"darkMode":"class","theme":{"extend":{"colors":{"error-container":"#93000a","secondary":"#51dea3","on-error-container":"#ffdad6","text-secondary":"#9BAABD","surface-elevated":"#1B2838","primary":"#8ad2ff","surface-bright":"#343a43","status-warning":"#F5B84B","surface-variant":"#2f353e","inverse-primary":"#00658c","surface-container-highest":"#2f353e","status-fault":"#F06B72","text-primary":"#EAF1F8","on-tertiary-fixed":"#21005d","inverse-surface":"#dde3ee","inverse-on-surface":"#2b313a","outline":"#88929a","error":"#ffb4ab","surface-tint":"#81cfff","surface-container-low":"#161c24","on-error":"#690005","tertiary":"#d2c1ff","surface":"#0e141c","on-primary-fixed":"#001e2d","on-secondary-container":"#003b26","on-tertiary-container":"#4a2f8d","on-surface":"#dde3ee","on-primary-fixed-variant":"#004c6b","primary-fixed":"#c6e7ff","secondary-fixed":"#71fbbe","border-subtle":"#2A384A","tertiary-container":"#b9a0ff","surface-container-high":"#242a33","on-primary-container":"#004764","on-surface-variant":"#bec8d1","on-tertiary":"#381a7b","on-primary":"#00344b","on-secondary":"#003824","tertiary-fixed":"#e8ddff","secondary-container":"#00b17a","primary-container":"#45b9f4","tertiary-fixed-dim":"#cfbdff","surface-container-lowest":"#090f16","on-secondary-fixed-variant":"#005236","background":"#0e141c","secondary-fixed-dim":"#51dea3","primary-fixed-dim":"#81cfff","on-background":"#dde3ee","surface-panel":"#151F2D","surface-container":"#1a2028","background-secondary":"#101925","outline-variant":"#3e484f","surface-dim":"#0e141c","on-secondary-fixed":"#002113","on-tertiary-fixed-variant":"#4f3493"},"borderRadius":{"DEFAULT":"0.125rem","lg":"0.25rem","xl":"0.5rem","full":"0.75rem"},"spacing":{"gutter-desktop":"1rem","space-lg":"1rem","space-md":"0.75rem","gutter":"0.75rem","margin-desktop":"1.25rem","margin":"0.75rem","space-sm":"0.5rem","space-xl":"1.5rem","space-xs":"0.25rem"},"fontFamily":{"code-inline":["JetBrains Mono"],"headline-lg":["Inter"],"headline-xl":["Inter"],"headline-sm":["Inter"],"body-sm":["Inter"],"telemetry-numeric-lg":["JetBrains Mono"],"telemetry-numeric-sm":["JetBrains Mono"],"body-md":["Inter"],"label-caps":["JetBrains Mono"],"telemetry-numeric-md":["JetBrains Mono"]},"fontSize":{"code-inline":["11px",{"lineHeight":"14px","fontWeight":"400"}],"headline-lg":["18px",{"lineHeight":"24px","letterSpacing":"-0.01em","fontWeight":"600"}],"headline-xl":["24px",{"lineHeight":"32px","letterSpacing":"-0.015em","fontWeight":"600"}],"headline-sm":["14px",{"lineHeight":"20px","letterSpacing":"0.02em","fontWeight":"600"}],"body-sm":["12px",{"lineHeight":"16px","fontWeight":"400"}],"telemetry-numeric-lg":["18px",{"lineHeight":"22px","letterSpacing":"-0.02em","fontWeight":"500"}],"telemetry-numeric-sm":["11px",{"lineHeight":"14px","letterSpacing":"0.01em","fontWeight":"400"}],"body-md":["13px",{"lineHeight":"18px","fontWeight":"400"}],"label-caps":["10px",{"lineHeight":"14px","letterSpacing":"0.08em","fontWeight":"600"}],"telemetry-numeric-md":["13px",{"lineHeight":"16px","letterSpacing":"0.0em","fontWeight":"400"}]}}}}</script></head><body class="bg-background font-body-md text-text-primary min-h-screen selection:bg-primary-container selection:text-on-primary-container"><header class="fixed top-0 left-0 right-0 h-14 bg-background-secondary/95 backdrop-blur-md z-50 flex items-center justify-between px-margin-desktop border-b border-border-subtle shadow-[0_4px_20px_rgba(0,0,0,0.5)]"><div class="flex items-center gap-space-lg flex-shrink-0"><div class="flex items-center gap-space-md"><img alt="HIVE Swarm Telemetry Logo" class="h-8 w-auto object-contain" src="https://lh3.googleusercontent.com/aida/AEtjO1UN-AneQ73XPxDU8oZGdO3cJEASzSLKEoPXnJZjtJ-_LLxHPiYI-LMpjmetrbdrwvKI7OA7Lw9ucAh4mWRkL1WYipkpVJwHvmCDp5fuJH9rjMJQVm_sNQy0Pu0A6rtevBIqqUcefONIEZD35RV1U9B39BYC5y_FVlgqJnB6XefL_Jq0jKNRHC0cN-D_koeZQwxzBP6-q26ICtdieem3yv6N_F4DmUAsXUeLVRe2HTkbpI0RbPpZsJ0hmYE"/><div class="flex flex-col"><span class="font-headline-sm text-headline-sm text-text-primary tracking-wider flex items-center gap-space-xs">HIVE<span class="px-space-xs py-0.5 rounded bg-surface-container text-primary font-label-caps text-label-caps">SIM</span></span><span class="font-label-caps text-label-caps text-text-secondary tracking-widest">AUTONOMOUS SWARM DIGITAL TWIN v1.4-RC2</span></div></div><div class="h-6 w-px bg-border-subtle"></div><div class="flex items-center gap-space-sm bg-surface-panel px-space-md py-1 rounded border border-border-subtle"><span class="font-label-caps text-label-caps text-text-secondary">MISSION</span><span class="font-code-inline text-code-inline text-primary">URBAN SEARCH &amp; RESCUE (GRID-07)</span></div><div class="flex items-center gap-space-xs px-space-md py-1 rounded bg-secondary-container/20 border border-secondary"><span class="w-2 h-2 rounded-full bg-secondary animate-pulse"></span><span class="font-label-caps text-label-caps text-secondary font-semibold">RUNNING</span></div></div><div class="hidden xl:flex items-center gap-space-md flex-shrink-0"><div class="flex items-center gap-space-sm bg-surface-panel px-space-md py-1 rounded border border-border-subtle"><div class="flex flex-col"><span class="font-label-caps text-label-caps text-text-secondary">SIM TICK</span><span class="font-telemetry-numeric-sm text-telemetry-numeric-sm text-text-primary">T+00:14:28.4 <span class="text-text-secondary">(868)</span></span></div><div class="h-5 w-px bg-border-subtle"></div><div class="flex flex-col"><span class="font-label-caps text-label-caps text-text-secondary">AIRBORNE</span><span class="font-telemetry-numeric-sm text-telemetry-numeric-sm text-secondary font-semibold">64 / 64</span></div><div class="h-5 w-px bg-border-subtle"></div><div class="flex flex-col"><span class="font-label-caps text-label-caps text-text-secondary">COVERAGE</span><span class="font-telemetry-numeric-sm text-telemetry-numeric-sm text-primary">78.4%</span></div><div class="h-5 w-px bg-border-subtle"></div><div class="flex flex-col"><span class="font-label-caps text-label-caps text-text-secondary">COLLISIONS</span><span class="font-telemetry-numeric-sm text-telemetry-numeric-sm text-secondary">0</span></div></div><div class="flex items-center gap-space-sm bg-surface-panel px-space-md py-1 rounded border border-border-subtle"><div class="flex items-center gap-space-xs"><span class="w-1.5 h-1.5 rounded-full bg-secondary"></span><span class="font-label-caps text-label-caps text-text-secondary">C++ BRIDGE</span><span class="font-code-inline text-code-inline text-text-primary">9002/ws · 18ms</span></div><div class="h-4 w-px bg-border-subtle"></div><div class="flex items-center gap-space-xs"><span class="w-1.5 h-1.5 rounded-full bg-tertiary"></span><span class="font-label-caps text-label-caps text-tertiary">LLM</span><span class="font-code-inline text-code-inline text-text-secondary">GEMINI-FLASH</span></div></div></div><div class="flex items-center gap-space-md flex-shrink-0"><div class="flex items-center bg-surface-container rounded p-0.5 border border-border-subtle"><button class="px-space-sm py-1 font-label-caps text-label-caps bg-surface-elevated text-primary rounded shadow-sm">3D WORLD</button><button class="px-space-sm py-1 font-label-caps text-label-caps text-text-secondary hover:text-text-primary transition-colors">SPLIT</button><button class="px-space-sm py-1 font-label-caps text-label-caps text-text-secondary hover:text-text-primary transition-colors">TACTICAL</button></div><button class="p-1.5 rounded bg-surface-panel border border-border-subtle text-text-secondary hover:text-text-primary hover:border-primary/50 transition-colors flex items-center justify-center"><span class="material-symbols-outlined text-[18px]">settings</span></button><div class="flex items-center gap-space-sm pl-space-xs"><div class="hidden md:flex flex-col text-right"><span class="font-label-caps text-label-caps text-primary">SIM-LEAD-01</span><span class="font-code-inline text-code-inline text-text-secondary">STATION #4</span></div><div class="w-8 h-8 rounded-full bg-primary flex items-center justify-center"><span class="material-symbols-outlined text-on-primary text-[18px]">person</span></div></div></div></header><aside class="fixed left-0 top-14 bottom-0 w-64 bg-background-secondary border-r border-border-subtle z-40 flex flex-col justify-between py-space-md select-none"><div class="flex flex-col gap-space-sm px-space-sm"><div class="px-space-sm py-space-xs font-label-caps text-label-caps text-text-secondary tracking-widest flex items-center justify-between"><span>MISSION NAVIGATION</span><span class="font-code-inline text-code-inline text-primary">10 NODES</span></div><nav class="flex flex-col gap-0.5" data-active-classes="bg-surface-elevated text-primary font-semibold border-l-2 border-primary"><a class="flex items-center justify-between px-space-md py-2 rounded text-text-secondary hover:bg-surface-panel hover:text-text-primary transition-colors" data-path="overview" href="#"><div class="flex items-center gap-space-md"><span class="material-symbols-outlined text-[18px]">deployed_code</span><span class="font-body-md text-body-md">Overview</span></div><span class="font-label-caps text-label-caps px-1 rounded bg-secondary/20 text-secondary">3D</span></a><a class="flex items-center justify-between px-space-md py-2 rounded text-text-secondary hover:bg-surface-panel hover:text-text-primary transition-colors" data-path="swarm" href="#"><div class="flex items-center gap-space-md"><span class="material-symbols-outlined text-[18px]">hub</span><span class="font-body-md text-body-md">Swarm</span></div><span class="font-telemetry-numeric-sm text-telemetry-numeric-sm text-text-secondary">64</span></a><a class="flex items-center justify-between px-space-md py-2 rounded text-text-secondary hover:bg-surface-panel hover:text-text-primary transition-colors" data-path="scenarios" href="#"><div class="flex items-center gap-space-md"><span class="material-symbols-outlined text-[18px]">map</span><span class="font-body-md text-body-md">Scenarios</span></div><span class="font-label-caps text-label-caps text-text-secondary">G-07</span></a><a class="flex items-center justify-between px-space-md py-2 rounded text-text-secondary hover:bg-surface-panel hover:text-text-primary transition-colors" data-path="environment" href="#"><div class="flex items-center gap-space-md"><span class="material-symbols-outlined text-[18px]">air</span><span class="font-body-md text-body-md">Environment</span></div><span class="font-label-caps text-label-caps text-status-warning">14KT</span></a><a class="flex items-center justify-between px-space-md py-2 rounded text-text-secondary hover:bg-surface-panel hover:text-text-primary transition-colors" data-path="fault-injection" href="#"><div class="flex items-center gap-space-md"><span class="material-symbols-outlined text-[18px]">warning</span><span class="font-body-md text-body-md">Fault Injection</span></div><span class="font-label-caps text-label-caps text-status-fault">CHAOS</span></a><a class="flex items-center justify-between px-space-md py-2 rounded text-text-secondary hover:bg-surface-panel hover:text-text-primary transition-colors" data-path="llm-mission-control" href="#"><div class="flex items-center gap-space-md"><span class="material-symbols-outlined text-[18px] text-tertiary">auto_awesome</span><span class="font-body-md text-body-md text-tertiary">LLM Control</span></div><span class="font-label-caps text-label-caps px-1 rounded bg-tertiary/20 text-tertiary">AI</span></a><a class="flex items-center justify-between px-space-md py-2 rounded text-text-secondary hover:bg-surface-panel hover:text-text-primary transition-colors" data-path="replay" href="#"><div class="flex items-center gap-space-md"><span class="material-symbols-outlined text-[18px]">history</span><span class="font-body-md text-body-md">Replay</span></div><span class="font-code-inline text-code-inline text-text-secondary">REC</span></a><a aria-current="page" class="flex items-center justify-between px-space-md py-2 rounded transition-colors bg-surface-elevated text-primary font-semibold border-l-2 border-primary" data-path="metrics" href="#"><div class="flex items-center gap-space-md"><span class="material-symbols-outlined text-[18px]">monitoring</span><span class="font-body-md text-body-md">Metrics</span></div><span class="font-label-caps text-label-caps text-secondary">TELE</span></a><a class="flex items-center justify-between px-space-md py-2 rounded text-text-secondary hover:bg-surface-panel hover:text-text-primary transition-colors" data-path="events-and-logs" href="#"><div class="flex items-center gap-space-md"><span class="material-symbols-outlined text-[18px]">terminal</span><span class="font-body-md text-body-md">Events &amp; Logs</span></div><span class="font-code-inline text-code-inline text-text-secondary">AUDIT</span></a><a class="flex items-center justify-between px-space-md py-2 rounded text-text-secondary hover:bg-surface-panel hover:text-text-primary transition-colors" data-path="settings" href="#"><div class="flex items-center gap-space-md"><span class="material-symbols-outlined text-[18px]">tune</span><span class="font-body-md text-body-md">Settings</span></div><span class="font-label-caps text-label-caps text-text-secondary">UDP</span></a></nav></div><div class="px-space-md pt-space-sm border-t border-border-subtle flex flex-col gap-space-xs"><div class="flex items-center justify-between"><span class="font-label-caps text-label-caps text-text-secondary">DAEMON LINK</span><span class="flex items-center gap-1 font-label-caps text-label-caps text-secondary"><span class="w-1.5 h-1.5 rounded-full bg-secondary"></span>ACTIVE</span></div><div class="p-space-sm bg-surface-panel rounded border border-border-subtle font-code-inline text-code-inline text-text-secondary flex flex-col gap-0.5"><div class="flex justify-between"><span class="text-text-primary">PID 40921</span><span>0.4% CPU</span></div><div class="flex justify-between text-text-secondary"><span>MEMORY</span><span>118.2 MB</span></div></div></div></aside><div class="pl-64"><main class="relative pt-14 bg-background min-h-screen"><div class="flex flex-col w-full p-gutter-desktop space-y-space-lg">
+<!-- Top Command & Analytics Filter Bar -->
+<header class="flex flex-col xl:flex-row xl:items-center justify-between gap-space-md p-space-md rounded-lg bg-surface-panel shadow-sm">
+<div class="flex flex-col gap-space-xs">
+<div class="flex items-center gap-space-sm">
+<span class="w-2 h-2 rounded-full bg-secondary animate-pulse"></span>
+<h1 class="font-headline-lg text-headline-lg text-text-primary tracking-tight">SWARM PERFORMANCE &amp; TELEMETRY ANALYTICS</h1>
+<span class="px-space-xs py-0.5 rounded bg-surface-elevated text-primary font-label-caps text-label-caps">LIVE TELEMETRY ENGINE</span>
+</div>
+<div class="flex flex-wrap items-center gap-space-md text-text-secondary">
+<div class="flex items-center gap-space-xs bg-surface-container px-space-sm py-1 rounded">
+<span class="material-symbols-outlined text-primary text-[16px]">token</span>
+<span class="font-code-inline text-code-inline text-text-primary font-semibold">Run #14</span>
+<span class="font-code-inline text-code-inline text-text-secondary">- Urban Search &amp; Rescue (64 Drones, Fixed dt=50ms)</span>
+</div>
+<div class="flex items-center gap-space-xs font-label-caps text-label-caps text-text-secondary">
+<span>COORDINATE REF:</span>
+<span class="font-code-inline text-code-inline text-text-primary">WGS84 / ECEF-GRID-07</span>
+</div>
+</div>
+</div>
+<!-- Controls & Actions Group -->
+<div class="flex flex-wrap items-center gap-space-sm">
+<div class="flex items-center bg-surface-container p-0.5 rounded">
+<button class="px-space-sm py-1 font-label-caps text-label-caps text-text-secondary hover:text-text-primary transition-colors">Last 5 Min</button>
+<button class="px-space-sm py-1 font-label-caps text-label-caps bg-surface-elevated text-primary rounded font-semibold shadow-sm">Last 15 Min (Active)</button>
+<button class="px-space-sm py-1 font-label-caps text-label-caps text-text-secondary hover:text-text-primary transition-colors">Full Run (34 Min)</button>
+<button class="px-space-sm py-1 font-label-caps text-label-caps text-text-secondary hover:text-text-primary transition-colors flex items-center gap-1">
+<span class="material-symbols-outlined text-[13px]">date_range</span> Custom
+        </button>
+</div>
+<div class="h-6 w-px bg-surface-variant hidden sm:block"></div>
+<div class="flex items-center gap-space-xs">
+<button class="px-space-sm py-1.5 rounded bg-surface-elevated text-text-primary hover:bg-surface-bright font-code-inline text-code-inline flex items-center gap-space-xs shadow-sm transition-all" title="Export raw binary packet dump as CSV">
+<span class="material-symbols-outlined text-[16px] text-primary">download</span> CSV
+        </button>
+<button class="px-space-sm py-1.5 rounded bg-surface-elevated text-text-primary hover:bg-surface-bright font-code-inline text-code-inline flex items-center gap-space-xs shadow-sm transition-all" title="Export verified telemetry state vector">
+<span class="material-symbols-outlined text-[16px] text-tertiary">data_object</span> JSON
+        </button>
+<button class="px-space-md py-1.5 rounded bg-primary text-on-primary font-headline-sm text-headline-sm flex items-center gap-space-xs shadow-sm hover:brightness-110 active:scale-98 transition-all">
+<span class="material-symbols-outlined text-[16px]">compare_arrows</span> Compare #13
+        </button>
+</div>
+</div>
+</header>
+<!-- KPI Summary Matrix (Row of 6 Tiles) -->
+<section class="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-space-sm">
+<!-- Active Agents -->
+<div class="bg-surface-panel p-space-md rounded-lg flex flex-col justify-between shadow-sm relative overflow-hidden group">
+<div class="flex items-center justify-between text-text-secondary">
+<span class="font-label-caps text-label-caps tracking-wider">TOTAL ACTIVE AGENTS</span>
+<span class="material-symbols-outlined text-[16px] text-secondary">flight</span>
+</div>
+<div class="mt-space-sm">
+<div class="flex items-baseline gap-1.5">
+<span class="font-telemetry-numeric-lg text-telemetry-numeric-lg text-text-primary font-bold tracking-tight">64</span>
+<span class="font-telemetry-numeric-sm text-telemetry-numeric-sm text-text-secondary">/ 64</span>
+</div>
+<div class="flex items-center gap-1 mt-1">
+<span class="w-1.5 h-1.5 rounded-full bg-secondary"></span>
+<span class="font-code-inline text-code-inline text-secondary font-medium">100% Operational</span>
+</div>
+</div>
+<div class="w-full bg-surface-container h-1 rounded-full mt-space-sm overflow-hidden">
+<div class="bg-secondary h-full rounded-full" style="width: 100%;"></div>
+</div>
+</div>
+<!-- Collision Count -->
+<div class="bg-surface-panel p-space-md rounded-lg flex flex-col justify-between shadow-sm relative overflow-hidden group">
+<div class="flex items-center justify-between text-text-secondary">
+<span class="font-label-caps text-label-caps tracking-wider">COLLISION COUNT</span>
+<span class="material-symbols-outlined text-[16px] text-secondary">shield</span>
+</div>
+<div class="mt-space-sm">
+<div class="flex items-baseline gap-1.5">
+<span class="font-telemetry-numeric-lg text-telemetry-numeric-lg text-secondary font-bold tracking-tight">0</span>
+<span class="font-label-caps text-label-caps text-text-secondary">EVENTS</span>
+</div>
+<div class="flex items-center gap-1 mt-1">
+<span class="font-code-inline text-code-inline text-text-secondary">0 Near-Misses (&lt;5m)</span>
+</div>
+</div>
+<div class="w-full bg-surface-container h-1 rounded-full mt-space-sm overflow-hidden">
+<div class="bg-secondary h-full rounded-full" style="width: 0%;"></div>
+</div>
+</div>
+<!-- Mean Coverage Rate -->
+<div class="bg-surface-panel p-space-md rounded-lg flex flex-col justify-between shadow-sm relative overflow-hidden group">
+<div class="flex items-center justify-between text-text-secondary">
+<span class="font-label-caps text-label-caps tracking-wider">MEAN COVERAGE</span>
+<span class="material-symbols-outlined text-[16px] text-primary">grid_view</span>
+</div>
+<div class="mt-space-sm">
+<div class="flex items-baseline gap-1.5">
+<span class="font-telemetry-numeric-lg text-telemetry-numeric-lg text-primary font-bold tracking-tight">78.4%</span>
+</div>
+<div class="flex items-center gap-1 mt-1">
+<span class="material-symbols-outlined text-[13px] text-secondary">trending_up</span>
+<span class="font-code-inline text-code-inline text-secondary font-medium">+14.2% in 5m</span>
+</div>
+</div>
+<div class="w-full bg-surface-container h-1 rounded-full mt-space-sm overflow-hidden">
+<div class="bg-primary h-full rounded-full" style="width: 78.4%;"></div>
+</div>
+</div>
+<!-- Leader Re-elections -->
+<div class="bg-surface-panel p-space-md rounded-lg flex flex-col justify-between shadow-sm relative overflow-hidden group">
+<div class="flex items-center justify-between text-text-secondary">
+<span class="font-label-caps text-label-caps tracking-wider">RE-ELECTIONS</span>
+<span class="material-symbols-outlined text-[16px] text-tertiary">military_tech</span>
+</div>
+<div class="mt-space-sm">
+<div class="flex items-baseline gap-1.5">
+<span class="font-telemetry-numeric-lg text-telemetry-numeric-lg text-tertiary font-bold tracking-tight">1</span>
+<span class="font-label-caps text-label-caps text-text-secondary">SWAP</span>
+</div>
+<div class="flex items-center gap-1 mt-1">
+<span class="font-code-inline text-code-inline text-text-secondary">Failover: <span class="text-text-primary">1.14s</span></span>
+</div>
+</div>
+<div class="w-full bg-surface-container h-1 rounded-full mt-space-sm overflow-hidden">
+<div class="bg-tertiary h-full rounded-full" style="width: 25%;"></div>
+</div>
+</div>
+<!-- Network Msgs/sec -->
+<div class="bg-surface-panel p-space-md rounded-lg flex flex-col justify-between shadow-sm relative overflow-hidden group">
+<div class="flex items-center justify-between text-text-secondary">
+<span class="font-label-caps text-label-caps tracking-wider">SWARM COMM RATE</span>
+<span class="material-symbols-outlined text-[16px] text-primary">sensors</span>
+</div>
+<div class="mt-space-sm">
+<div class="flex items-baseline gap-1.5">
+<span class="font-telemetry-numeric-lg text-telemetry-numeric-lg text-text-primary font-bold tracking-tight">1,420</span>
+<span class="font-label-caps text-label-caps text-text-secondary">MSG/S</span>
+</div>
+<div class="flex items-center gap-1 mt-1">
+<span class="font-code-inline text-code-inline text-text-secondary">UDP Multicast (890 KB/s)</span>
+</div>
+</div>
+<div class="w-full bg-surface-container h-1 rounded-full mt-space-sm overflow-hidden">
+<div class="bg-primary h-full rounded-full" style="width: 62%;"></div>
+</div>
+</div>
+<!-- Engine Tick Duration -->
+<div class="bg-surface-panel p-space-md rounded-lg flex flex-col justify-between shadow-sm relative overflow-hidden group">
+<div class="flex items-center justify-between text-text-secondary">
+<span class="font-label-caps text-label-caps tracking-wider">SIM TICK DURATION</span>
+<span class="material-symbols-outlined text-[16px] text-secondary">speed</span>
+</div>
+<div class="mt-space-sm">
+<div class="flex items-baseline gap-1.5">
+<span class="font-telemetry-numeric-lg text-telemetry-numeric-lg text-secondary font-bold tracking-tight">1.42</span>
+<span class="font-label-caps text-label-caps text-text-secondary">MS</span>
+</div>
+<div class="flex items-center gap-1 mt-1">
+<span class="font-code-inline text-code-inline text-text-secondary">&lt;50ms (20Hz Budget)</span>
+</div>
+</div>
+<div class="w-full bg-surface-container h-1 rounded-full mt-space-sm overflow-hidden">
+<div class="bg-secondary h-full rounded-full" style="width: 8%;"></div>
+</div>
+</div>
+</section>
+<!-- Deep Analytics Charts Grid (2x2 Scientific Visualizations) -->
+<section class="grid grid-cols-1 lg:grid-cols-2 gap-space-lg">
+<!-- Chart 1: Swarm Spatial Coverage & Target Density vs Time -->
+<div class="bg-surface-panel p-space-lg rounded-lg shadow-sm flex flex-col space-y-space-md">
+<div class="flex items-start justify-between">
+<div>
+<div class="flex items-center gap-space-xs">
+<span class="material-symbols-outlined text-primary text-[18px]">satellite_alt</span>
+<h2 class="font-headline-sm text-headline-sm text-text-primary">SPATIAL COVERAGE &amp; OVERLAP EFFICIENCY</h2>
+</div>
+<p class="font-body-sm text-body-sm text-text-secondary mt-0.5">Time vs. Cumulative Area Scanned [Grid-07] vs. Redundant Multi-Agent Overlap</p>
+</div>
+<div class="flex items-center gap-space-md font-code-inline text-code-inline">
+<div class="flex items-center gap-1.5">
+<span class="w-2.5 h-1 bg-primary rounded-full"></span>
+<span class="text-text-primary">Net Coverage (km²)</span>
+</div>
+<div class="flex items-center gap-1.5">
+<span class="w-2.5 h-1 bg-secondary rounded-full"></span>
+<span class="text-text-secondary">Redundant Overlap (%)</span>
+</div>
+</div>
+</div>
+<!-- Scientific Area Graph -->
+<div class="w-full h-64 bg-surface-container-lowest rounded p-space-sm relative flex flex-col justify-between">
+<div class="absolute inset-0 p-space-sm pointer-events-none flex flex-col justify-between text-text-secondary font-code-inline text-[9px] opacity-40">
+<div class="flex justify-between"><span>100% (4.2 km²)</span><span></span></div>
+<div class="flex justify-between"><span>75% (3.1 km²)</span><span></span></div>
+<div class="flex justify-between"><span>50% (2.1 km²)</span><span></span></div>
+<div class="flex justify-between"><span>25% (1.0 km²)</span><span></span></div>
+<div class="flex justify-between"><span>0% (0.0 km²)</span><span></span></div>
+</div>
+<svg class="w-full h-full overflow-visible z-10" preserveaspectratio="none" viewbox="0 0 600 220">
+<defs>
+<lineargradient id="gradCoverage" x1="0%" x2="0%" y1="0%" y2="100%">
+<stop offset="0%" stop-color="#8ad2ff" stop-opacity="0.35"></stop>
+<stop offset="100%" stop-color="#8ad2ff" stop-opacity="0.0"></stop>
+</lineargradient>
+<lineargradient id="gradOverlap" x1="0%" x2="0%" y1="0%" y2="100%">
+<stop offset="0%" stop-color="#51dea3" stop-opacity="0.25"></stop>
+<stop offset="100%" stop-color="#51dea3" stop-opacity="0.0"></stop>
+</lineargradient>
+</defs>
+<!-- Horizontal Grid Lines -->
+<line opacity="0.6" stroke="#2A384A" stroke-dasharray="3 3" x1="30" x2="590" y1="20" y2="20"></line>
+<line opacity="0.6" stroke="#2A384A" stroke-dasharray="3 3" x1="30" x2="590" y1="65" y2="65"></line>
+<line opacity="0.6" stroke="#2A384A" stroke-dasharray="3 3" x1="30" x2="590" y1="110" y2="110"></line>
+<line opacity="0.6" stroke="#2A384A" stroke-dasharray="3 3" x1="30" x2="590" y1="155" y2="155"></line>
+<line opacity="0.8" stroke="#2A384A" x1="30" x2="590" y1="200" y2="200"></line>
+<!-- Redundant Overlap Path (Secondary) -->
+<path d="M 35 200 Q 120 185 200 170 T 350 145 T 480 130 T 585 125 L 585 200 L 35 200 Z" fill="url(#gradOverlap)"></path>
+<path d="M 35 200 Q 120 185 200 170 T 350 145 T 480 130 T 585 125" fill="none" stroke="#51dea3" stroke-linejoin="round" stroke-width="2"></path>
+<!-- Net Coverage Area Path (Primary) -->
+<path d="M 35 200 Q 100 160 180 120 T 320 70 T 450 50 T 585 45 L 585 200 L 35 200 Z" fill="url(#gradCoverage)"></path>
+<path d="M 35 200 Q 100 160 180 120 T 320 70 T 450 50 T 585 45" fill="none" stroke="#8ad2ff" stroke-linecap="round" stroke-width="2.5"></path>
+<!-- Current Telemetry Indicator Point -->
+<circle cx="585" cy="45" fill="#8ad2ff" r="4"></circle>
+<circle cx="585" cy="45" fill="none" opacity="0.6" r="8" stroke="#8ad2ff" stroke-width="1.5"></circle>
+</svg>
+<div class="flex justify-between items-center text-text-secondary font-code-inline text-[10px] pt-1 z-10 px-6">
+<span>T+00:00 (Launch)</span>
+<span>T+03:45</span>
+<span>T+07:30</span>
+<span>T+11:15</span>
+<span class="text-primary font-semibold">T+15:00 (Current)</span>
+</div>
+</div>
+<!-- Telemetry Readout Footnote -->
+<div class="flex items-center justify-between text-text-secondary font-code-inline text-code-inline bg-surface-container px-space-md py-space-xs rounded">
+<span>PEAK VELOCITY AT ENTRY: <span class="text-text-primary">18.4 m/s</span></span>
+<span>OPTIMAL SPACING: <span class="text-secondary">16.8m</span></span>
+<span>EST. COMPLETE: <span class="text-primary">T+18:20</span></span>
+</div>
+</div>
+<!-- Chart 2: Swarm Kinetic Energy & Velocity Distribution -->
+<div class="bg-surface-panel p-space-lg rounded-lg shadow-sm flex flex-col space-y-space-md">
+<div class="flex items-start justify-between">
+<div>
+<div class="flex items-center gap-space-xs">
+<span class="material-symbols-outlined text-status-warning text-[18px]">timeline</span>
+<h2 class="font-headline-sm text-headline-sm text-text-primary">VELOCITY &amp; DYNAMIC FLIGHT KINEMATICS</h2>
+</div>
+<p class="font-body-sm text-body-sm text-text-secondary mt-0.5">Leader Vector Velocity vs Follower Mean vs Safety Limit (25 m/s)</p>
+</div>
+<div class="flex items-center gap-space-md font-code-inline text-code-inline">
+<div class="flex items-center gap-1.5">
+<span class="w-2.5 h-1 bg-status-fault rounded-full"></span>
+<span class="text-text-secondary">Ceiling (25m/s)</span>
+</div>
+<div class="flex items-center gap-1.5">
+<span class="w-2.5 h-1 bg-primary rounded-full"></span>
+<span class="text-text-primary">Leader #01</span>
+</div>
+<div class="flex items-center gap-1.5">
+<span class="w-2.5 h-1 bg-secondary rounded-full"></span>
+<span class="text-text-secondary">Swarm Mean</span>
+</div>
+</div>
+</div>
+<!-- Velocity Profile Line Graph -->
+<div class="w-full h-64 bg-surface-container-lowest rounded p-space-sm relative flex flex-col justify-between">
+<svg class="w-full h-full overflow-visible" preserveaspectratio="none" viewbox="0 0 600 220">
+<!-- Critical Safety Ceiling Line -->
+<line opacity="0.8" stroke="#F06B72" stroke-dasharray="4 3" stroke-width="1.5" x1="30" x2="590" y1="30" y2="30"></line>
+<text class="font-code-inline text-[9px] font-semibold" fill="#F06B72" x="500" y="24">MAX CEILING: 25.0 m/s</text>
+<!-- Standard Velocity Grids -->
+<line opacity="0.5" stroke="#2A384A" stroke-dasharray="2 2" x1="30" x2="590" y1="75" y2="75"></line>
+<text class="font-code-inline text-[9px]" fill="#9BAABD" x="35" y="72">18.0 m/s</text>
+<line opacity="0.5" stroke="#2A384A" stroke-dasharray="2 2" x1="30" x2="590" y1="125" y2="125"></line>
+<text class="font-code-inline text-[9px]" fill="#9BAABD" x="35" y="122">12.0 m/s</text>
+<line opacity="0.5" stroke="#2A384A" stroke-dasharray="2 2" x1="30" x2="590" y1="175" y2="175"></line>
+<text class="font-code-inline text-[9px]" fill="#9BAABD" x="35" y="172">6.0 m/s</text>
+<line opacity="0.8" stroke="#2A384A" x1="30" x2="590" y1="205" y2="205"></line>
+<!-- Swarm Mean Velocity (Secondary) -->
+<polyline fill="none" points="35,180 80,140 140,110 200,98 250,115 310,95 360,105 420,92 480,95 530,90 585,88" stroke="#51dea3" stroke-linejoin="round" stroke-width="2"></polyline>
+<!-- Leader Drone Velocity Fluctuations (Primary) -->
+<polyline fill="none" points="35,175 75,120 120,90 170,82 220,110 270,78 330,85 390,65 440,75 500,68 540,82 585,74" stroke="#8ad2ff" stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5"></polyline>
+<!-- High dynamic maneuver event marker -->
+<circle cx="390" cy="65" fill="#F5B84B" r="3.5"></circle>
+<line opacity="0.5" stroke="#F5B84B" stroke-dasharray="2 2" stroke-width="1" x1="390" x2="390" y1="65" y2="205"></line>
+<text class="font-code-inline text-[9px]" fill="#F5B84B" x="395" y="60">Maneuver: 19.8 m/s</text>
+</svg>
+<div class="flex justify-between items-center text-text-secondary font-code-inline text-[10px] pt-1 px-6">
+<span>T+00:00</span>
+<span>T+03:45</span>
+<span>T+07:30</span>
+<span>T+11:15</span>
+<span class="text-primary font-semibold">T+15:00</span>
+</div>
+</div>
+<!-- Footnote Statistics -->
+<div class="flex items-center justify-between text-text-secondary font-code-inline text-code-inline bg-surface-container px-space-md py-space-xs rounded">
+<span>CURRENT MEAN: <span class="text-secondary font-bold">14.1 m/s</span></span>
+<span>LEADER SPEED: <span class="text-primary font-bold">16.3 m/s</span></span>
+<span>JITTER: <span class="text-text-primary">±0.4 m/s²</span></span>
+</div>
+</div>
+<!-- Chart 3: Peer Network Health & Packet Loss Rate -->
+<div class="bg-surface-panel p-space-lg rounded-lg shadow-sm flex flex-col space-y-space-md">
+<div class="flex items-start justify-between">
+<div>
+<div class="flex items-center gap-space-xs">
+<span class="material-symbols-outlined text-primary text-[18px]">wifi_tethering</span>
+<h2 class="font-headline-sm text-headline-sm text-text-primary">NETWORK INTEGRITY &amp; LATENCY IMPACT</h2>
+</div>
+<p class="font-body-sm text-body-sm text-text-secondary mt-0.5">UDP Packet Transmission vs Packet Loss &amp; Artificial Chaos Fault Injection</p>
+</div>
+<div class="flex items-center gap-space-md font-code-inline text-code-inline">
+<div class="flex items-center gap-1.5">
+<span class="w-2.5 h-2.5 bg-primary/40 rounded-sm"></span>
+<span class="text-text-secondary">Packets (k/s)</span>
+</div>
+<div class="flex items-center gap-1.5">
+<span class="w-2.5 h-1 bg-status-fault rounded-full"></span>
+<span class="text-status-fault">Drop Rate (%)</span>
+</div>
+</div>
+</div>
+<!-- Network Combined Bar/Line Graph -->
+<div class="w-full h-64 bg-surface-container-lowest rounded p-space-sm relative flex flex-col justify-between">
+<!-- Injected Fault Overlay Region -->
+<div class="absolute left-[45%] width-[16%] top-2 bottom-6 bg-status-fault/5 rounded pointer-events-none flex flex-col items-center justify-start pt-1" style="width: 14%;">
+<span class="font-code-inline text-[8px] text-status-fault font-semibold uppercase tracking-wider">Fault Injection</span>
+<span class="font-code-inline text-[7px] text-text-secondary">T+07:00 - T+09:00</span>
+</div>
+<svg class="w-full h-full overflow-visible" preserveaspectratio="none" viewbox="0 0 600 220">
+<!-- Background Grid Lines -->
+<line opacity="0.4" stroke="#2A384A" stroke-dasharray="3 3" x1="20" x2="590" y1="40" y2="40"></line>
+<line opacity="0.4" stroke="#2A384A" stroke-dasharray="3 3" x1="20" x2="590" y1="90" y2="90"></line>
+<line opacity="0.4" stroke="#2A384A" stroke-dasharray="3 3" x1="20" x2="590" y1="140" y2="140"></line>
+<line opacity="0.8" stroke="#2A384A" x1="20" x2="590" y1="190" y2="190"></line>
+<!-- Packets Transmitted Bars -->
+<g fill="#45B9F4" opacity="0.25">
+<rect height="90" rx="1" width="18" x="35" y="100"></rect>
+<rect height="100" rx="1" width="18" x="65" y="90"></rect>
+<rect height="105" rx="1" width="18" x="95" y="85"></rect>
+<rect height="108" rx="1" width="18" x="125" y="82"></rect>
+<rect height="110" rx="1" width="18" x="155" y="80"></rect>
+<rect height="112" rx="1" width="18" x="185" y="78"></rect>
+<rect height="115" rx="1" width="18" x="215" y="75"></rect>
+<rect height="115" rx="1" width="18" x="245" y="75"></rect>
+<!-- Fault window: transmission drops -->
+<rect fill="#F06B72" height="65" opacity="0.3" rx="1" width="18" x="275" y="125"></rect>
+<rect fill="#F06B72" height="60" opacity="0.3" rx="1" width="18" x="305" y="130"></rect>
+<rect fill="#F06B72" height="75" opacity="0.3" rx="1" width="18" x="335" y="115"></rect>
+<!-- Recovery -->
+<rect height="120" rx="1" width="18" x="365" y="70"></rect>
+<rect height="122" rx="1" width="18" x="395" y="68"></rect>
+<rect height="125" rx="1" width="18" x="425" y="65"></rect>
+<rect height="128" rx="1" width="18" x="455" y="62"></rect>
+<rect height="130" rx="1" width="18" x="485" y="60"></rect>
+<rect height="132" rx="1" width="18" x="515" y="58"></rect>
+<rect height="132" rx="1" width="18" x="545" y="58"></rect>
+</g>
+<!-- Packet Loss Rate % Line Overlay -->
+<polyline fill="none" points="44,188 74,188 104,187 134,188 164,186 194,187 224,188 254,185 284,85 314,75 344,110 374,186 404,188 434,188 464,187 494,188 524,188 554,188" stroke="#F06B72" stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5"></polyline>
+<!-- Fault Spike Point -->
+<circle cx="314" cy="75" fill="#F06B72" r="4"></circle>
+<text class="font-code-inline text-[9px] font-bold" fill="#F06B72" x="322" y="72">LOSS SPIKE: 4.8%</text>
+</svg>
+<div class="flex justify-between items-center text-text-secondary font-code-inline text-[10px] pt-1 px-4">
+<span>T+00:00</span>
+<span>T+03:30</span>
+<span>T+07:00 (Injected Chaos)</span>
+<span>T+10:30 (Auto-Healed)</span>
+<span class="text-primary font-semibold">T+15:00</span>
+</div>
+</div>
+<!-- Footnote Statistics -->
+<div class="flex items-center justify-between text-text-secondary font-code-inline text-code-inline bg-surface-container px-space-md py-space-xs rounded">
+<span>CURRENT LOSS RATE: <span class="text-secondary font-bold">0.02%</span></span>
+<span>RTT LATENCY: <span class="text-text-primary">14.6ms</span></span>
+<span>HEALTH STATUS: <span class="text-secondary">NOMINAL</span></span>
+</div>
+</div>
+<!-- Chart 4: Fleet Battery Discharge Curves -->
+<div class="bg-surface-panel p-space-lg rounded-lg shadow-sm flex flex-col space-y-space-md">
+<div class="flex items-start justify-between">
+<div>
+<div class="flex items-center gap-space-xs">
+<span class="material-symbols-outlined text-secondary text-[18px]">battery_charging_full</span>
+<h2 class="font-headline-sm text-headline-sm text-text-primary">FLEET ENERGY &amp; DISCHARGE PROFILES</h2>
+</div>
+<p class="font-body-sm text-body-sm text-text-secondary mt-0.5">LiPo State-of-Charge (SoC) for 64 Units · Minimum Reserve Floor = 20%</p>
+</div>
+<div class="flex items-center gap-space-md font-code-inline text-code-inline">
+<div class="flex items-center gap-1.5">
+<span class="w-2.5 h-1 bg-primary rounded-full"></span>
+<span class="text-text-primary">Leader #01</span>
+</div>
+<div class="flex items-center gap-1.5">
+<span class="w-2.5 h-1 bg-secondary rounded-full"></span>
+<span class="text-text-secondary">Fleet Avg (76%)</span>
+</div>
+<div class="flex items-center gap-1.5">
+<span class="w-2.5 h-1 bg-status-warning rounded-full"></span>
+<span class="text-status-warning">Lowest: #48 (68%)</span>
+</div>
+</div>
+</div>
+<!-- Battery Discharge Multi-Line SVG -->
+<div class="w-full h-64 bg-surface-container-lowest rounded p-space-sm relative flex flex-col justify-between">
+<svg class="w-full h-full overflow-visible" preserveaspectratio="none" viewbox="0 0 600 220">
+<!-- Critical Low Battery Safety Floor -->
+<line opacity="0.6" stroke="#F06B72" stroke-dasharray="4 4" stroke-width="1" x1="30" x2="590" y1="185" y2="185"></line>
+<text class="font-code-inline text-[9px]" fill="#F06B72" x="35" y="180">CRITICAL RETURN-TO-BASE THRESHOLD (20%)</text>
+<line opacity="0.4" stroke="#2A384A" stroke-dasharray="2 2" x1="30" x2="590" y1="20" y2="20"></line>
+<text class="font-code-inline text-[9px]" fill="#9BAABD" x="35" y="17">100% SoC (4.20V)</text>
+<line opacity="0.4" stroke="#2A384A" stroke-dasharray="2 2" x1="30" x2="590" y1="75" y2="75"></line>
+<line opacity="0.4" stroke="#2A384A" stroke-dasharray="2 2" x1="30" x2="590" y1="130" y2="130"></line>
+<line opacity="0.8" stroke="#2A384A" x1="30" x2="590" y1="200" y2="200"></line>
+<!-- Fleet Envelope Band (Simulating 64 drones density) -->
+<polygon fill="#8ad2ff" fill-opacity="0.08" points="35,20 180,36 340,54 500,72 585,82 585,102 500,90 340,68 180,48 35,20"></polygon>
+<!-- Fleet Average Line (Secondary) -->
+<polyline fill="none" points="35,20 120,32 220,44 320,58 420,72 500,81 585,90" stroke="#51dea3" stroke-linejoin="round" stroke-width="2"></polyline>
+<!-- Leader Drone Line (Higher draw due to compute) -->
+<polyline fill="none" points="35,20 120,35 220,50 320,68 420,84 500,95 585,103" stroke="#8ad2ff" stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5"></polyline>
+<!-- Lowest Battery Drone #48 (Wind resistance payload) -->
+<polyline fill="none" points="35,20 120,38 220,56 320,78 420,96 500,108 585,118" stroke="#F5B84B" stroke-dasharray="4 2" stroke-linecap="round" stroke-width="2"></polyline>
+<!-- Node 48 Marker -->
+<circle cx="585" cy="118" fill="#F5B84B" r="3.5"></circle>
+<text class="font-code-inline text-[9px]" fill="#F5B84B" x="525" y="132">Drone #48: 68.2%</text>
+</svg>
+<div class="flex justify-between items-center text-text-secondary font-code-inline text-[10px] pt-1 px-6">
+<span>T+00:00 (100%)</span>
+<span>T+03:45</span>
+<span>T+07:30</span>
+<span>T+11:15</span>
+<span class="text-primary font-semibold">T+15:00 (Current)</span>
+</div>
+</div>
+<!-- Footnote Statistics -->
+<div class="flex items-center justify-between text-text-secondary font-code-inline text-code-inline bg-surface-container px-space-md py-space-xs rounded">
+<span>EST. FLIGHT REMAINING: <span class="text-secondary font-bold">28.4 MIN</span></span>
+<span>BURN RATE: <span class="text-text-primary">1.46% / min</span></span>
+<span>THERMAL: <span class="text-secondary">38.4°C AVG</span></span>
+</div>
+</div>
+</section>
+<!-- Comparative Run Benchmark Panel (Run #14 vs Run #13) -->
+<section class="bg-surface-panel p-space-lg rounded-lg shadow-sm space-y-space-md">
+<div class="flex flex-col md:flex-row md:items-center justify-between gap-space-sm pb-space-sm border-b border-surface-container">
+<div class="flex items-center gap-space-sm">
+<span class="material-symbols-outlined text-primary text-[20px]">fact_check</span>
+<div>
+<h2 class="font-headline-sm text-headline-sm text-text-primary">BENCHMARK COMPARISON: RUN #14 vs RUN #13</h2>
+<p class="font-body-sm text-body-sm text-text-secondary">Current Formation: <span class="text-primary font-medium">Hexagonal Swarm Lattice</span> vs Baseline: <span class="text-text-secondary font-medium">Linear Perimeter Formation</span></p>
+</div>
+</div>
+<div class="flex items-center gap-space-xs font-code-inline text-code-inline bg-surface-container px-space-sm py-1 rounded">
+<span class="material-symbols-outlined text-secondary text-[14px]">verified</span>
+<span class="text-text-secondary">EVALUATION CONFIDENCE:</span>
+<span class="text-secondary font-semibold">99.8% (C++ Metrics Engine)</span>
+</div>
+</div>
+<!-- Comparative Table -->
+<div class="overflow-x-auto">
+<table class="w-full text-left border-collapse">
+<thead>
+<tr class="bg-surface-container text-text-secondary font-label-caps text-label-caps tracking-wider">
+<th class="py-2.5 px-space-md rounded-l">EVALUATION METRIC</th>
+<th class="py-2.5 px-space-md text-primary">RUN #14 (CURRENT HEX)</th>
+<th class="py-2.5 px-space-md text-text-secondary">RUN #13 (BASELINE LINEAR)</th>
+<th class="py-2.5 px-space-md text-secondary">PERFORMANCE DELTA</th>
+<th class="py-2.5 px-space-md rounded-r text-right">SIGNIFICANCE</th>
+</tr>
+</thead>
+<tbody class="divide-y divide-surface-container text-body-md text-text-primary">
+<!-- Row 1: Coverage Speed -->
+<tr class="hover:bg-surface-elevated/40 transition-colors">
+<td class="py-3 px-space-md flex items-center gap-space-sm">
+<span class="material-symbols-outlined text-[16px] text-primary">timer</span>
+<span class="font-medium">Area Coverage Speed</span>
+</td>
+<td class="py-3 px-space-md font-code-inline text-code-inline text-primary font-bold">4.2 min to 75%</td>
+<td class="py-3 px-space-md font-code-inline text-code-inline text-text-secondary">7.8 min to 75%</td>
+<td class="py-3 px-space-md font-code-inline text-code-inline text-secondary font-bold flex items-center gap-1">
+<span class="material-symbols-outlined text-[14px]">arrow_upward</span> +46.1% Faster
+            </td>
+<td class="py-3 px-space-md text-right">
+<span class="px-space-xs py-0.5 rounded bg-secondary/20 text-secondary font-label-caps text-label-caps">HIGH GAIN</span>
+</td>
+</tr>
+<!-- Row 2: Collision Margin -->
+<tr class="hover:bg-surface-elevated/40 transition-colors">
+<td class="py-3 px-space-md flex items-center gap-space-sm">
+<span class="material-symbols-outlined text-[16px] text-secondary">security</span>
+<span class="font-medium">Minimum Collision Margin</span>
+</td>
+<td class="py-3 px-space-md font-code-inline text-code-inline text-primary font-bold">Min 18.2m separation</td>
+<td class="py-3 px-space-md font-code-inline text-code-inline text-text-secondary">Min 9.4m separation</td>
+<td class="py-3 px-space-md font-code-inline text-code-inline text-secondary font-bold flex items-center gap-1">
+<span class="material-symbols-outlined text-[14px]">arrow_upward</span> +93.6% Safer
+            </td>
+<td class="py-3 px-space-md text-right">
+<span class="px-space-xs py-0.5 rounded bg-secondary/20 text-secondary font-label-caps text-label-caps">CRITICAL</span>
+</td>
+</tr>
+<!-- Row 3: Network Overhead -->
+<tr class="hover:bg-surface-elevated/40 transition-colors">
+<td class="py-3 px-space-md flex items-center gap-space-sm">
+<span class="material-symbols-outlined text-[16px] text-tertiary">cloud_sync</span>
+<span class="font-medium">Swarm Network Bandwidth</span>
+</td>
+<td class="py-3 px-space-md font-code-inline text-code-inline text-primary font-bold">890 KB/s Multicast</td>
+<td class="py-3 px-space-md font-code-inline text-code-inline text-text-secondary">1,240 KB/s Broadcast</td>
+<td class="py-3 px-space-md font-code-inline text-code-inline text-secondary font-bold flex items-center gap-1">
+<span class="material-symbols-outlined text-[14px]">arrow_downward</span> -28.2% Bandwidth
+            </td>
+<td class="py-3 px-space-md text-right">
+<span class="px-space-xs py-0.5 rounded bg-secondary/20 text-secondary font-label-caps text-label-caps">OPTIMAL</span>
+</td>
+</tr>
+<!-- Row 4: Recovery after Leader Loss -->
+<tr class="hover:bg-surface-elevated/40 transition-colors">
+<td class="py-3 px-space-md flex items-center gap-space-sm">
+<span class="material-symbols-outlined text-[16px] text-status-warning">sync_problem</span>
+<span class="font-medium">Recovery after Leader Failure</span>
+</td>
+<td class="py-3 px-space-md font-code-inline text-code-inline text-primary font-bold">1.14s Raft Swarm Election</td>
+<td class="py-3 px-space-md font-code-inline text-code-inline text-text-secondary">2.80s Manual Fallback</td>
+<td class="py-3 px-space-md font-code-inline text-code-inline text-secondary font-bold flex items-center gap-1">
+<span class="material-symbols-outlined text-[14px]">flash_on</span> 59.2% Faster Recovery
+            </td>
+<td class="py-3 px-space-md text-right">
+<span class="px-space-xs py-0.5 rounded bg-secondary/20 text-secondary font-label-caps text-label-caps">PROVEN</span>
+</td>
+</tr>
+</tbody>
+</table>
+</div>
+<!-- Technical Note & Validation Badge -->
+<div class="flex flex-col sm:flex-row sm:items-center justify-between gap-space-sm p-space-sm bg-surface-container rounded font-code-inline text-code-inline text-text-secondary">
+<div class="flex items-center gap-space-xs">
+<span class="material-symbols-outlined text-[14px] text-primary">terminal</span>
+<span>DAEMON AUDIT: All telemetry derived from authoritative C++ Metrics engine. Data is marked as simulated benchmark demonstration.</span>
+</div>
+<div class="flex items-center gap-space-sm text-right shrink-0">
+<span>HASH: <span class="text-text-primary">SHA256:4b91f...e9a</span></span>
+<span class="text-secondary">● SYNCED</span>
+</div>
+</div>
+</section>
+</div></main></div></body></html>
