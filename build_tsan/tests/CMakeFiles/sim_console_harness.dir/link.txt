@@ -1,0 +1,1 @@
+/usr/bin/c++ -fsanitize=thread -Wl,--dependency-file=CMakeFiles/sim_console_harness.dir/link.d CMakeFiles/sim_console_harness.dir/__/core/tools/sim_console_harness.cpp.o -o sim_console_harness  ../core/libhive_core.a

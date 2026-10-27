@@ -1,0 +1,2 @@
+/usr/bin/ar qc libhive_core.a CMakeFiles/hive_core.dir/src/Environment.cpp.o CMakeFiles/hive_core.dir/src/Motion.cpp.o CMakeFiles/hive_core.dir/src/Coordinator.cpp.o CMakeFiles/hive_core.dir/src/Avoider.cpp.o CMakeFiles/hive_core.dir/src/DroneAgent.cpp.o CMakeFiles/hive_core.dir/src/SimEngine.cpp.o CMakeFiles/hive_core.dir/src/InProcessMessageBus.cpp.o CMakeFiles/hive_core.dir/src/Metrics.cpp.o CMakeFiles/hive_core.dir/src/ThreadedAgentRunner.cpp.o
+/usr/bin/ranlib libhive_core.a
