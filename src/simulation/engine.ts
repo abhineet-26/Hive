@@ -67,7 +67,17 @@ export class HiveSimulationEngine {
   public initScenario(scenarioId: string) {
     this.activeScenarioId = scenarioId;
     this.obstacles = generateScenarioObstacles(scenarioId);
+    
+    // Elevate and sanitize drone altitudes to match new terrain elevation
+    for (const d of this.drones) {
+      const minAltitude = scenarioId === 'VAL-B9' ? 45.0 : (scenarioId === 'GRID-07' ? 22.0 : 25.0);
+      d.position.y = Math.max(d.position.y, minAltitude);
+      d.altitude = d.position.y;
+      d.velocity.y = 0;
+    }
+
     this.addEvent('INFO', 'SIM-CORE', 'HOST-DAEMON', `Scenario archetype loaded: ${scenarioId} with ${this.obstacles.length} collision hulls.`);
+    this.notify();
   }
 
   public initDrones(count: number) {
@@ -279,7 +289,7 @@ export class HiveSimulationEngine {
       // Low altitude flight between buildings: 20m - 28m altitude
       const targetX = isUrban ? (Math.sin(t) * 140 + Math.sin(t * 3) * 35) : (Math.sin(t) * 180 + Math.cos(t * 0.5) * 60);
       const targetZ = isUrban ? (Math.cos(t) * 140 + Math.cos(t * 2) * 35) : (Math.cos(t) * 180 + Math.sin(t * 0.5) * 40);
-      const targetY = isUrban ? (22.0 + Math.sin(t * 1.5) * 4.0) : (this.activeScenarioId === 'VAL-B9' ? 38.0 + Math.sin(t * 2) * 6.0 : 25.0 + Math.sin(t * 2) * 3.0);
+      const targetY = isUrban ? (22.0 + Math.sin(t * 1.5) * 4.0) : (this.activeScenarioId === 'VAL-B9' ? 58.0 + Math.sin(t * 2) * 8.0 : 25.0 + Math.sin(t * 2) * 3.0);
 
       // Leader steering
       const dx = targetX - leader.position.x;
@@ -326,9 +336,11 @@ export class HiveSimulationEngine {
       }
 
       // Compute desired target based on leader position + formation offset
+      const minY = this.activeScenarioId === 'VAL-B9' ? 42.0 : 14.0;
+      const maxY = this.activeScenarioId === 'VAL-B9' ? 180.0 : (this.activeScenarioId === 'GRID-07' ? 42.0 : 250.0);
       const targetPos: Vec3D = {
         x: leaderPos.x + drone.targetOffset.x,
-        y: Math.max(14.0, Math.min(38.0, leaderPos.y + drone.targetOffset.y)),
+        y: Math.max(minY, Math.min(maxY, leaderPos.y + drone.targetOffset.y)),
         z: leaderPos.z + drone.targetOffset.z
       };
 
@@ -430,10 +442,11 @@ export class HiveSimulationEngine {
       drone.speed = maxV;
     }
 
-    // Integrate position (bound to canyon airspace in urban environments)
+    // Integrate position (bound to canyon airspace in urban environments, or mountain ceiling)
+    const minY = this.activeScenarioId === 'VAL-B9' ? 36.0 : 8.0;
     const maxY = this.activeScenarioId === 'GRID-07' ? 42.0 : 250.0;
     drone.position.x += drone.velocity.x * dt;
-    drone.position.y = Math.max(8.0, Math.min(maxY, drone.position.y + drone.velocity.y * dt));
+    drone.position.y = Math.max(minY, Math.min(maxY, drone.position.y + drone.velocity.y * dt));
     drone.position.z += drone.velocity.z * dt;
     drone.altitude = drone.position.y;
 

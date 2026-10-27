@@ -212,6 +212,7 @@ export const ThreeCanvas: React.FC<ThreeCanvasProps> = ({
     orbitControls.screenSpacePanning = true;
     orbitControls.minDistance = 5;
     orbitControls.maxDistance = 1600;
+    orbitControls.minPolarAngle = 0.05; // Prevent zenith singularity and NaN lookAt vectors
     orbitControls.maxPolarAngle = Math.PI / 2 - 0.01; // Avoid underground camera inversion
     orbitControls.rotateSpeed = 0.9;
     orbitControls.zoomSpeed = 1.2;
@@ -398,6 +399,22 @@ export const ThreeCanvas: React.FC<ThreeCanvasProps> = ({
       if (simulationEngine.activeScenarioId !== envSystemRef.current?.group.userData.scenarioId) {
         envSystem.rebuildEnvironment(simulationEngine.activeScenarioId, simulationEngine.obstacles);
         envSystem.group.userData.scenarioId = simulationEngine.activeScenarioId;
+
+        // Dynamic atmospheric lighting & fog per terrain
+        const scId = simulationEngine.activeScenarioId;
+        if (scId === 'VAL-B9') {
+          scene.background = new THREE.Color(0x0e171b);
+          scene.fog = new THREE.FogExp2(0x0e171b, 0.0016);
+        } else if (scId === 'MAR-16') {
+          scene.background = new THREE.Color(0x091624);
+          scene.fog = new THREE.FogExp2(0x091624, 0.0014);
+        } else if (scId === 'IND-TF3') {
+          scene.background = new THREE.Color(0x13171d);
+          scene.fog = new THREE.FogExp2(0x13171d, 0.0022);
+        } else {
+          scene.background = new THREE.Color(0x0e141c);
+          scene.fog = new THREE.FogExp2(0x0e141c, 0.0018);
+        }
       }
 
       const currentControls = controlsRef.current;
@@ -567,15 +584,19 @@ export const ThreeCanvas: React.FC<ThreeCanvasProps> = ({
           targetLookAt.set(targetDrone.position.x, targetDrone.position.y, targetDrone.position.z);
           const h = targetDrone.heading;
           targetCamPos.set(targetDrone.position.x - 32 * Math.sin(h), targetDrone.position.y + 14, targetDrone.position.z - 32 * Math.cos(h));
-        } else if (curMode === 'FOLLOW_SELECTED' && selectedDroneObj) {
-          targetLookAt.set(selectedDroneObj.position.x, selectedDroneObj.position.y, selectedDroneObj.position.z);
-          targetCamPos.set(selectedDroneObj.position.x + 35, selectedDroneObj.position.y + 28, selectedDroneObj.position.z + 50);
+        } else if (curMode === 'FOLLOW_SELECTED') {
+          const droneToFollow = selectedDroneObj || targetDrone || leaderDrone;
+          if (droneToFollow) {
+            targetLookAt.set(droneToFollow.position.x, droneToFollow.position.y, droneToFollow.position.z);
+            targetCamPos.set(droneToFollow.position.x + 35, droneToFollow.position.y + 28, droneToFollow.position.z + 50);
+          }
         } else if (curMode === 'TOP_DOWN') {
           if (leaderDrone) targetLookAt.set(leaderDrone.position.x, leaderDrone.position.y, leaderDrone.position.z);
-          targetCamPos.set(targetLookAt.x, targetLookAt.y + 440, targetLookAt.z + 0.1);
+          // Set with slight Z offset to ensure cross product with camera.up (0,1,0) never collapses to zero
+          targetCamPos.set(targetLookAt.x + 0.05, targetLookAt.y + 420, targetLookAt.z + 20);
         } else if (curMode === 'SIDE_PROFILE') {
           if (leaderDrone) targetLookAt.set(leaderDrone.position.x, leaderDrone.position.y, leaderDrone.position.z);
-          targetCamPos.set(targetLookAt.x + 360, targetLookAt.y + 15, targetLookAt.z);
+          targetCamPos.set(targetLookAt.x + 360, targetLookAt.y + 20, targetLookAt.z);
         } else if (curMode === 'ISOMETRIC') {
           if (leaderDrone) targetLookAt.set(leaderDrone.position.x, leaderDrone.position.y, leaderDrone.position.z);
           targetCamPos.set(targetLookAt.x + 240, targetLookAt.y + 240, targetLookAt.z + 240);
@@ -584,6 +605,17 @@ export const ThreeCanvas: React.FC<ThreeCanvasProps> = ({
         const damp = 1 - Math.exp(-6.0 * dt);
         orbitControls.target.lerp(targetLookAt, damp);
         camera.position.lerp(targetCamPos, damp);
+
+        // Sanitize NaN guards so camera matrix never collapses
+        if (isNaN(camera.position.x) || isNaN(camera.position.y) || isNaN(camera.position.z)) {
+          camera.position.set(200, 240, 280);
+        }
+        if (isNaN(orbitControls.target.x) || isNaN(orbitControls.target.y) || isNaN(orbitControls.target.z)) {
+          orbitControls.target.set(0, 30, 0);
+        }
+
+        camera.up.set(0, 1, 0);
+        camera.lookAt(orbitControls.target);
         orbitControls.update();
       }
 

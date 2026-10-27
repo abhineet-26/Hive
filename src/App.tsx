@@ -32,7 +32,7 @@ import {
 
 export default function App() {
   const [activeTab, setActiveTab] = useState<NavTabId>('overview');
-  const [isSidebarCollapsed, setIsSidebarCollapsed] = useState<boolean>(false);
+  const [isSidebarCollapsed, setIsSidebarCollapsed] = useState<boolean>(true);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
 
   // Simulation controls state
@@ -156,6 +156,15 @@ export default function App() {
     [showToast, drones.length]
   );
 
+  const handleSpawnSwarm = useCallback(
+    (count: number) => {
+      simulationEngine.initDrones(count);
+      handleUpdateControls({ targetDroneCount: count });
+      showToast(`Swarm re-deployed with ${count} aircraft units.`);
+    },
+    [handleUpdateControls, showToast]
+  );
+
   const selectedDrone = useMemo(() => {
     return drones.find((d) => d.id === controls.selectedDroneId) || null;
   }, [drones, controls.selectedDroneId]);
@@ -182,6 +191,7 @@ export default function App() {
         onToggleView={(view: '3D WORLD' | 'SPLIT' | 'TACTICAL') => handleUpdateControls({ viewportView: view })}
         onOpenSettings={() => setActiveTab('settings')}
         onUpdateControls={handleUpdateControls}
+        onSpawnDrones={handleSpawnSwarm}
       />
 
       {/* Body Area with Sidebar and Main Content */}
@@ -197,7 +207,7 @@ export default function App() {
         />
 
         {/* Content Container (Offset dynamically: ml-16 when collapsed, ml-64 when expanded) */}
-        <main className={`flex-1 ${isSidebarCollapsed ? 'ml-16' : 'ml-64'} flex flex-col overflow-hidden relative transition-all duration-300 ease-in-out`}>
+        <main className={`flex-1 ${isSidebarCollapsed ? 'ml-14' : 'ml-56'} flex flex-col overflow-hidden relative transition-all duration-300 ease-out`}>
           {/* TAB: OVERVIEW */}
           {activeTab === 'overview' && (
             <div className="relative w-full h-full overflow-hidden flex">
@@ -238,6 +248,7 @@ export default function App() {
                     onUpdateControls={handleUpdateControls}
                     onSelectDrone={handleSelectDrone}
                     onExecuteProposal={handleExecuteProposal}
+                    onSpawnDrones={handleSpawnSwarm}
                   />
                 </div>
               </div>

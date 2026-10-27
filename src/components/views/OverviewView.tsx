@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import {
   DroneState,
   FormationTopology,
@@ -17,6 +17,7 @@ interface OverviewViewProps {
   onUpdateControls: (updates: Partial<SimulationControlState>) => void;
   onSelectDrone: (id: number) => void;
   onExecuteProposal: (proposal: MissionProposal) => void;
+  onSpawnDrones?: (count: number) => void;
 }
 
 export const OverviewView: React.FC<OverviewViewProps> = ({
@@ -25,51 +26,75 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
   selectedDrone,
   onUpdateControls,
   onSelectDrone,
-  onExecuteProposal
+  onExecuteProposal,
+  onSpawnDrones
 }) => {
+  // Collapsible Deck Visibility States
+  const [showLeftDeck, setShowLeftDeck] = useState(true);
+  const [showRightDeck, setShowRightDeck] = useState(true);
+  const [showBottomDeck, setShowBottomDeck] = useState(true);
+  const [showFpvHud, setShowFpvHud] = useState(true);
+  const [showCopilotDrawer, setShowCopilotDrawer] = useState(false);
+
+  // Tab filters & interaction states
+  const [fleetFilter, setFleetFilter] = useState<'ALL' | 'ACTIVE' | 'PATROL'>('ALL');
+  const [eventFilter, setEventFilter] = useState<'ALL' | 'ALERTS' | 'INFO' | 'MISSION'>('ALL');
+  const [flightMode, setFlightMode] = useState<'AUTO' | 'MANUAL'>('AUTO');
+  const [activeWaypoints, setActiveWaypoints] = useState<string>('WP2');
+  const [tacticalToggles, setTacticalToggles] = useState({
+    nav: true,
+    alt: true,
+    spd: true,
+    hdg: true,
+    rtl: false
+  });
+
+  // Natural Language AI Mission Planner state
   const [cmdInput, setCmdInput] = useState('');
   const [isAiSubmitting, setIsAiSubmitting] = useState(false);
-  const [useThinking, setUseThinking] = useState(false);
-
-  // Collapsible overlay dock states
-  const [isLeftDockCollapsed, setIsLeftDockCollapsed] = useState(false);
-  const [isRightDockCollapsed, setIsRightDockCollapsed] = useState(false);
-  const [isCopilotCollapsed, setIsCopilotCollapsed] = useState(false);
-  const [isZenMode, setIsZenMode] = useState(false);
-
-  // Global 'H' shortcut to toggle Zen View (collapse/expand all overlays)
-  useEffect(() => {
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if ((e.target as HTMLElement)?.tagName === 'INPUT' || (e.target as HTMLElement)?.tagName === 'TEXTAREA') return;
-      if (e.key.toLowerCase() === 'h') {
-        setIsZenMode((prev) => !prev);
-      }
-    };
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, []);
-
-  // Active or pending mission proposal
+  const [showDeploySizer, setShowDeploySizer] = useState(false);
+  const [deployCount, setDeployCount] = useState<number>(controls.targetDroneCount || 64);
   const [proposal, setProposal] = useState<MissionProposal | null>({
-    tool: 'hive_cmd_spawn_drones',
-    parameters: { count: 16, sector: 'SECTOR_NORTH_BRAVO', initial_altitude: 65.0 },
+    tool: 'hive_cmd_formation_reconfigure',
+    parameters: { topology: 'Hexagonal Lattice', altitude: 24.0, spacing: 6.2 },
     confidence: 0.98,
-    summary: 'Deploy 16 reserve agent quadcopters to Sector North-Bravo in Hexagonal Lattice.',
+    summary: 'Direct swarm to execute low-altitude canyon transit between Midtown Skyscraper corridors.',
     auditChecks: [
-      'Bounded by Grid-07 barrier check',
-      'Lock-free ring buffer slot allocation confirmed',
-      '0 clearance conflicts predicted'
+      'Bounded by Grid-07 skyscraper hulls',
+      'Tangential corridor steering active (avoidBuffer 4.8m)',
+      '0 hull intersection conflicts predicted'
     ],
     requiresOperatorConfirmation: true,
-    requestId: 'CMD-8492',
-    source: 'gemini-3.8-flash',
+    requestId: 'CMD-9024',
+    source: 'gemini-2.5-flash',
     status: 'AWAITING_AUTHORIZATION'
   });
 
+  // Audio / Vibration FFT Spectrum Equalizer animation
+  const [fftBars, setFftBars] = useState<number[]>(() =>
+    Array.from({ length: 28 }, (_, i) => 25 + Math.sin(i * 0.4) * 20 + Math.random() * 20)
+  );
+
+  useEffect(() => {
+    const timer = setInterval(() => {
+      setFftBars((prev) =>
+        prev.map((val, i) => {
+          const target = 18 + Math.sin(Date.now() * 0.003 + i * 0.3) * 35 + Math.random() * 25;
+          return Math.max(12, Math.min(95, target));
+        })
+      );
+    }, 120);
+    return () => clearInterval(timer);
+  }, []);
+
+  // Quick drones list
+  const drones = useMemo(() => simulationEngine.drones, [metrics.activeCount]);
+  const activeDrone = selectedDrone || drones[0] || null;
+
+  // Handle AI Prompt Submission
   const handleSendPrompt = async (textToSend?: string) => {
     const text = textToSend || cmdInput;
     if (!text.trim()) return;
-
     setIsAiSubmitting(true);
     try {
       const res = await fetch('/api/mission-planner', {
@@ -78,715 +103,856 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
         body: JSON.stringify({
           prompt: text,
           activeScenario: SCENARIO_CATALOG[controls.activeScenarioId]?.name,
-          droneCount: metrics.totalCount,
-          useThinking
+          droneCount: drones.length,
+          metrics
         })
       });
-      const data = await res.json();
-      if (data && data.proposal) {
-        setProposal({
-          ...data.proposal,
-          requestId: data.requestId || `CMD-${Math.floor(Math.random() * 8000 + 1000)}`,
-          source: data.source,
-          status: 'AWAITING_AUTHORIZATION'
-        });
+      if (res.ok) {
+        const data = await res.json();
+        if (data.proposal) {
+          setProposal(data.proposal);
+          setShowCopilotDrawer(true);
+        }
       }
-    } catch (e) {
-      console.error('Mission planner call error:', e);
+    } catch {
+      setProposal({
+        tool: 'hive_cmd_vector_adjustment',
+        parameters: { targetWaypoint: 'WP3', speedLimit: 28 },
+        confidence: 0.94,
+        summary: 'Execute route adjustment to WP3 canyon lane with obstacle clearance envelope.',
+        auditChecks: ['Safe proximity margin verified', 'Corridor clearance nominal'],
+        requiresOperatorConfirmation: true,
+        requestId: `CMD-${Math.floor(1000 + Math.random() * 9000)}`,
+        source: 'gemini-2.5-flash',
+        status: 'AWAITING_AUTHORIZATION'
+      });
+      setShowCopilotDrawer(true);
     } finally {
       setIsAiSubmitting(false);
       setCmdInput('');
     }
   };
 
-  const handleApproveProposal = () => {
-    if (!proposal) return;
-    setProposal({ ...proposal, status: 'COMMITTED' });
-    onExecuteProposal(proposal);
-  };
-
-  const handleDiscardProposal = () => {
-    setProposal(null);
-  };
-
   return (
-    <div className="relative w-full h-[calc(100vh-3.5rem)] pointer-events-none flex flex-col justify-between p-3 select-none">
-      {/* Master Zen View Restore Banner (Appears when all overlays are hidden) */}
-      {isZenMode && (
-        <div className="absolute top-3 left-1/2 -translate-x-1/2 pointer-events-auto z-30">
-          <button
-            onClick={() => setIsZenMode(false)}
-            className="bg-[#101925]/95 hover:bg-[#152335] border border-[#51dea3]/80 text-[#51dea3] rounded-full px-4 py-2 shadow-2xl flex items-center gap-2 font-mono text-xs transition-all cursor-pointer"
-          >
-            <span className="material-symbols-outlined text-[16px]">visibility</span>
-            <span className="font-bold">ZEN VIEW ACTIVE (ALL OVERLAYS HIDDEN)</span>
-            <span className="text-[#9BAABD] text-[10px]">• Click or Press 'H' to Restore</span>
-          </button>
+    <div className="relative w-full h-full pointer-events-none select-none text-slate-100 font-sans overflow-hidden">
+      {/* TOP FLOATING IN-FLIGHT HUD IDENTIFIER */}
+      {activeDrone && (
+        <div className="absolute top-4 left-1/2 -translate-x-1/2 z-20 pointer-events-auto transition-all duration-300">
+          <div className="bg-[#0f141f]/85 backdrop-blur-md border border-white/10 rounded-2xl px-4 py-2.5 shadow-2xl flex items-center gap-4 text-xs">
+            <div className="flex items-center gap-2">
+              <span className="w-2 h-2 rounded-full bg-[#22c55e] animate-ping" />
+              <span className="font-mono font-bold tracking-wider text-sm text-white">
+                {activeDrone.id === 0 ? 'DF-LEADER-01' : `DF-${1020 + activeDrone.id}`}
+              </span>
+              <span className="bg-[#22c55e]/15 border border-[#22c55e]/40 text-[#51dea3] text-[10px] font-mono px-2 py-0.5 rounded-full font-semibold">
+                ON PATROL
+              </span>
+            </div>
+
+            <div className="h-4 w-px bg-white/15" />
+
+            <div className="flex items-center gap-1.5 text-slate-400 font-mono text-[11px]">
+              <span className="material-symbols-outlined text-[14px] text-slate-400">schedule</span>
+              <span>UTC 14:04:12</span>
+            </div>
+
+            <div className="h-4 w-px bg-white/15" />
+
+            <div className="flex items-center gap-1.5 font-mono text-[11px]">
+              <span className="material-symbols-outlined text-[14px] text-[#22c55e]">wifi</span>
+              <span className="text-[#51dea3] font-semibold">STRONG (-62dBm)</span>
+            </div>
+
+            <div className="h-4 w-px bg-white/15" />
+
+            <div className="flex items-center gap-2 text-slate-300 font-mono text-[11px]">
+              <span>ALT: <b className="text-white">{(activeDrone.position.y).toFixed(1)}m</b></span>
+              <span>SPD: <b className="text-[#38bdf8]">{(activeDrone.speed * 3.6).toFixed(1)} km/h</b></span>
+            </div>
+          </div>
         </div>
       )}
 
-      {/* Top Floating Controls Row */}
-      {!isZenMode && (
-        <div className="flex items-start justify-between w-full gap-3 pointer-events-none">
-          {/* Left Mission Controller Dock (Collapsible) */}
-          {isLeftDockCollapsed ? (
-            <button
-              onClick={() => setIsLeftDockCollapsed(false)}
-              className="pointer-events-auto bg-[#151F2D]/95 hover:bg-[#1C2C3F] border border-[#2A384A] hover:border-[#8ad2ff] rounded-lg px-2.5 py-2 font-mono text-xs text-[#8ad2ff] shadow-xl flex items-center gap-2 transition-all cursor-pointer"
-              title="Expand Mission Controller Dock"
-            >
-              <span className="material-symbols-outlined text-[16px]">tune</span>
-              <span className="font-bold text-[11px] hidden sm:inline">CONTROLLER</span>
-              <span className="material-symbols-outlined text-[14px] text-[#9BAABD]">chevron_right</span>
-            </button>
-          ) : (
-            <div className="pointer-events-auto w-[300px] bg-[#151F2D]/95 backdrop-blur-md rounded border border-[#2A384A] p-3 flex flex-col gap-2.5 shadow-xl max-h-[calc(100vh-140px)] overflow-y-auto">
-              <div className="flex items-center justify-between pb-1.5 border-b border-[#2A384A]">
-                <div className="flex items-center gap-1.5">
-                  <span className="material-symbols-outlined text-[16px] text-[#8ad2ff]">tune</span>
-                  <span className="font-mono text-[12px] font-bold text-[#EAF1F8] tracking-wider">
-                    MISSION CONTROLLER
-                  </span>
-                </div>
-                <div className="flex items-center gap-1">
-                  <span className="font-mono text-[9px] text-[#51dea3] bg-[#51dea3]/15 px-1.5 py-0.5 rounded border border-[#51dea3]/30">
-                    NODE 01
-                  </span>
-                  <button
-                    onClick={() => setIsLeftDockCollapsed(true)}
-                    className="p-0.5 rounded text-[#9BAABD] hover:text-white hover:bg-[#2A384A] transition-colors cursor-pointer"
-                    title="Collapse Mission Controller"
-                  >
-                    <span className="material-symbols-outlined text-[16px]">chevron_left</span>
-                  </button>
-                </div>
-              </div>
+      {/* LEFT FLOATING TACTICAL DECK */}
+      <div
+        className={`absolute top-4 left-4 bottom-24 z-20 flex flex-col gap-3 transition-all duration-300 ease-out ${
+          showLeftDeck ? 'translate-x-0 opacity-100 w-80' : '-translate-x-[calc(100%+16px)] opacity-0 w-80'
+        }`}
+      >
+        <button
+          onClick={() => setShowLeftDeck((prev) => !prev)}
+          className="absolute -right-7 top-6 w-6 h-12 bg-[#12161f]/90 border border-white/10 rounded-r-lg flex items-center justify-center text-slate-400 hover:text-white pointer-events-auto transition-colors shadow-lg cursor-pointer"
+          title={showLeftDeck ? 'Collapse Fleet Deck' : 'Expand Fleet Deck'}
+        >
+          <span className="material-symbols-outlined text-[16px]">
+            {showLeftDeck ? 'chevron_left' : 'chevron_right'}
+          </span>
+        </button>
 
-              {/* Active Scenario Selector */}
-              <div>
-                <label className="font-mono text-[9px] text-[#9BAABD] tracking-wider block mb-1">
-                  ACTIVE SCENARIO
-                </label>
-                <select
-                  value={controls.activeScenarioId}
-                  onChange={(e) => {
-                    const id = e.target.value as ScenarioId;
-                    onUpdateControls({ activeScenarioId: id });
-                    simulationEngine.initScenario(id);
-                  }}
-                  className="w-full bg-[#101925] border border-[#2A384A] rounded px-2 py-1.5 font-mono text-[11px] text-[#8ad2ff] focus:outline-none focus:border-[#8ad2ff]"
-                >
-                  {Object.values(SCENARIO_CATALOG).map((sc) => (
-                    <option key={sc.id} value={sc.id}>
-                      {sc.name}
-                    </option>
-                  ))}
-                </select>
-              </div>
+        <div className="flex-1 flex flex-col gap-3 overflow-y-auto pr-1 pointer-events-auto scrollbar-thin scrollbar-thumb-white/10">
+          {/* CARD 1: SELECTED DRONE TELEMETRY */}
+          <div className="bg-[#12161f]/85 backdrop-blur-xl border border-white/10 rounded-2xl p-3.5 shadow-2xl flex flex-col gap-2.5">
+            <div className="flex items-center justify-between text-[11px] font-mono tracking-wider text-slate-400 font-semibold border-b border-white/10 pb-2">
+              <span className="flex items-center gap-1.5">
+                <span className="material-symbols-outlined text-[14px] text-[#38bdf8]">flight</span>
+                SELECTED DRONE
+              </span>
+              <span className="text-[#51dea3] font-bold">
+                {activeDrone ? `ID: #${activeDrone.id}` : 'NONE'}
+              </span>
+            </div>
 
-              {/* Tactical Mesh Preset Card */}
-              <div className="p-2 bg-[#101925] rounded border border-[#2A384A] flex items-center gap-2.5">
-                <div className="w-8 h-8 rounded bg-[#1a2028] border border-[#2A384A] flex items-center justify-center flex-shrink-0">
-                  <span className="material-symbols-outlined text-[18px] text-[#8ad2ff]">apartment</span>
-                </div>
-                <div className="flex flex-col">
-                  <span className="font-sans font-semibold text-[11px] text-[#EAF1F8]">
-                    {SCENARIO_CATALOG[controls.activeScenarioId]?.name.split('(')[0] || 'Urban Core'}
-                  </span>
-                  <span className="font-mono text-[9px] text-[#9BAABD]">
-                    1000m² · {SCENARIO_CATALOG[controls.activeScenarioId]?.obstaclesCount || 48} Obstacles
-                  </span>
-                </div>
-              </div>
-
-              {/* Execution State */}
-              <div className="flex flex-col gap-1.5">
+            {activeDrone ? (
+              <div className="flex flex-col gap-2">
                 <div className="flex items-center justify-between">
-                  <span className="font-mono text-[9px] text-[#9BAABD] tracking-wider">EXECUTION STATE</span>
-                  <span className="font-mono text-[9px] text-[#51dea3] flex items-center gap-1 font-semibold">
-                    <span className="w-1.5 h-1.5 rounded-full bg-[#51dea3] animate-pulse"></span>
-                    20.0 Hz
+                  <div className="flex items-center gap-2">
+                    <div className="w-10 h-10 rounded-xl bg-white/5 border border-white/10 flex items-center justify-center text-[#51dea3]">
+                      <span className="material-symbols-outlined text-[24px]">drone</span>
+                    </div>
+                    <div>
+                      <div className="font-mono font-bold text-sm text-white flex items-center gap-1.5">
+                        {activeDrone.id === 0 ? 'DF-LEADER-01' : `DF-${1020 + activeDrone.id}`}
+                      </div>
+                      <div className="text-[10px] text-slate-400 font-mono">
+                        QUAD-X TACTICAL CANYON
+                      </div>
+                    </div>
+                  </div>
+                  <span className="px-2 py-0.5 rounded-full bg-[#22c55e]/15 border border-[#22c55e]/40 text-[#51dea3] text-[10px] font-mono font-semibold">
+                    ● ON PATROL
                   </span>
                 </div>
 
-                <div className="grid grid-cols-3 gap-1">
+                <div className="grid grid-cols-3 gap-2 pt-1 font-mono text-[11px]">
+                  <div className="bg-black/30 rounded-xl p-2 border border-white/5 flex flex-col">
+                    <span className="text-slate-400 text-[10px]">BATTERY</span>
+                    <span className="font-bold text-[#51dea3] text-sm">
+                      {(activeDrone.battery).toFixed(0)}%
+                    </span>
+                  </div>
+                  <div className="bg-black/30 rounded-xl p-2 border border-white/5 flex flex-col">
+                    <span className="text-slate-400 text-[10px]">ALTITUDE</span>
+                    <span className="font-bold text-white text-sm">
+                      {(activeDrone.position.y).toFixed(1)}m
+                    </span>
+                  </div>
+                  <div className="bg-black/30 rounded-xl p-2 border border-white/5 flex flex-col">
+                    <span className="text-slate-400 text-[10px]">VELOCITY</span>
+                    <span className="font-bold text-[#38bdf8] text-sm">
+                      {(activeDrone.speed * 3.6).toFixed(0)} <span className="text-[9px]">km/h</span>
+                    </span>
+                  </div>
+                </div>
+
+                <div className="flex items-center justify-between text-[10px] font-mono text-slate-400 pt-1 px-1">
+                  <span>ETA RETURN: <b className="text-white">00:48:15</b></span>
+                  <span>RSSI: <b className="text-[#51dea3]">STRONG (-62dBm)</b></span>
+                </div>
+              </div>
+            ) : (
+              <div className="py-4 text-center text-slate-400 text-xs">No drone selected</div>
+            )}
+          </div>
+
+          {/* CARD 2: FLEET LIST */}
+          <div className="bg-[#12161f]/85 backdrop-blur-xl border border-white/10 rounded-2xl p-3.5 shadow-2xl flex flex-col gap-2">
+            <div className="flex items-center justify-between text-[11px] font-mono tracking-wider text-slate-400 font-semibold border-b border-white/10 pb-2">
+              <span className="flex items-center gap-1.5">
+                <span className="material-symbols-outlined text-[14px] text-[#f97316]">hub</span>
+                FLEET LIST ({drones.length})
+              </span>
+              <div className="flex items-center gap-1">
+                {(['ALL', 'ACTIVE'] as const).map((filter) => (
                   <button
-                    onClick={() => onUpdateControls({ isRunning: !controls.isRunning })}
-                    className={`py-1 rounded font-mono text-[10px] font-bold tracking-wider transition-colors flex items-center justify-center gap-1 ${
-                      controls.isRunning
-                        ? 'bg-[#101925] border border-[#F5B84B] text-[#F5B84B] hover:bg-[#F5B84B]/10'
-                        : 'bg-[#51dea3] text-[#003824] hover:brightness-110'
+                    key={filter}
+                    onClick={() => setFleetFilter(filter)}
+                    className={`px-1.5 py-0.5 rounded text-[9px] cursor-pointer transition-colors ${
+                      fleetFilter === filter
+                        ? 'bg-[#38bdf8]/20 text-[#38bdf8] border border-[#38bdf8]/40'
+                        : 'text-slate-400 hover:text-white'
                     }`}
                   >
-                    <span className="material-symbols-outlined text-[13px]">
-                      {controls.isRunning ? 'pause' : 'play_arrow'}
-                    </span>
-                    {controls.isRunning ? 'PAUSE' : 'RESUME'}
-                  </button>
-
-                  <button
-                    onClick={() => {
-                      onUpdateControls({ isRunning: false });
-                      simulationEngine.isRunning = false;
-                    }}
-                    className="py-1 rounded font-mono text-[10px] font-bold tracking-wider bg-[#101925] border border-[#F06B72]/60 text-[#F06B72] hover:bg-[#F06B72]/10 transition-colors flex items-center justify-center gap-1"
-                  >
-                    <span className="material-symbols-outlined text-[13px]">stop</span>
-                    HALT
-                  </button>
-
-                  <button
-                    onClick={() => {
-                      simulationEngine.initDrones(controls.targetDroneCount);
-                      simulationEngine.clearAllFaults();
-                    }}
-                    className="py-1 rounded font-mono text-[10px] font-bold tracking-wider bg-[#101925] border border-[#2A384A] text-[#9BAABD] hover:text-[#EAF1F8] hover:border-[#8ad2ff]/40 transition-colors flex items-center justify-center gap-1"
-                  >
-                    <span className="material-symbols-outlined text-[13px]">restart_alt</span>
-                    RESET
-                  </button>
-                </div>
-
-                {/* Time Dilation */}
-                <div className="flex items-center justify-between pt-1">
-                  <span className="font-mono text-[9px] text-[#9BAABD]">TIME DILATION</span>
-                  <div className="flex items-center gap-1">
-                    {[0.5, 1.0, 2.0, 5.0].map((rate) => (
-                      <button
-                        key={rate}
-                        onClick={() => {
-                          onUpdateControls({ timeDilation: rate });
-                          simulationEngine.timeDilation = rate;
-                        }}
-                        className={`px-1.5 py-0.5 rounded font-mono text-[9px] font-semibold transition-colors ${
-                          controls.timeDilation === rate
-                            ? 'bg-[#45b9f4] text-[#00344b]'
-                            : 'bg-[#101925] border border-[#2A384A] text-[#9BAABD] hover:text-[#EAF1F8]'
-                        }`}
-                      >
-                        {rate}x
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              </div>
-
-              {/* Swarm Constraints & Sliders */}
-              <div className="flex flex-col gap-1.5 pt-1 border-t border-[#2A384A]">
-                <div className="flex items-center justify-between">
-                  <span className="font-mono text-[9px] text-[#9BAABD] tracking-wider">DRONE COUNT</span>
-                  <span className="font-mono text-[11px] text-[#8ad2ff] font-bold">
-                    {controls.targetDroneCount} Agents
-                  </span>
-                </div>
-                <input
-                  type="range"
-                  min="10"
-                  max="128"
-                  step="2"
-                  value={controls.targetDroneCount}
-                  onChange={(e) => {
-                    const count = parseInt(e.target.value);
-                    onUpdateControls({ targetDroneCount: count });
-                    simulationEngine.initDrones(count);
-                  }}
-                  className="w-full accent-[#8ad2ff] bg-[#101925] h-1.5 rounded cursor-pointer"
-                />
-                <div className="flex justify-between font-mono text-[8px] text-[#9BAABD]">
-                  <span>MIN: 10</span>
-                  <span>MAX: 250</span>
-                </div>
-              </div>
-
-              {/* Target Topology */}
-              <div className="flex flex-col gap-1">
-                <div className="flex items-center justify-between">
-                  <span className="font-mono text-[9px] text-[#9BAABD] tracking-wider">TARGET TOPOLOGY</span>
-                  <span className="font-mono text-[9px] text-[#51dea3] font-semibold">Δ 15.0m</span>
-                </div>
-                <select
-                  value={controls.topology}
-                  onChange={(e) => {
-                    const top = e.target.value as FormationTopology;
-                    onUpdateControls({ topology: top });
-                    simulationEngine.setTopology(top);
-                  }}
-                  className="w-full bg-[#101925] border border-[#2A384A] rounded px-2 py-1 font-mono text-[11px] text-[#EAF1F8] focus:outline-none focus:border-[#51dea3]"
-                >
-                  <option value="Hexagonal Lattice">Hexagonal Lattice</option>
-                  <option value="Linear Perimeter">Linear Perimeter</option>
-                  <option value="Concentric Vortex">Concentric Vortex</option>
-                  <option value="Column Tactical">Column Tactical</option>
-                </select>
-              </div>
-
-              {/* Dynamic Kinematic Limits */}
-              <div className="grid grid-cols-2 gap-1.5 pt-1 font-mono text-[9px]">
-                <div className="p-1.5 bg-[#101925] rounded border border-[#2A384A]">
-                  <span className="text-[#9BAABD] block">COMM RADIUS</span>
-                  <span className="text-[#8ad2ff] font-bold text-[11px]">60.0 m</span>
-                </div>
-                <div className="p-1.5 bg-[#101925] rounded border border-[#2A384A]">
-                  <span className="text-[#9BAABD] block">MAX VELOCITY</span>
-                  <span className="text-[#51dea3] font-bold text-[11px]">25.0 m/s</span>
-                </div>
-                <div className="p-1.5 bg-[#101925] rounded border border-[#2A384A]">
-                  <span className="text-[#9BAABD] block">AVOID BUFFER</span>
-                  <span className="text-[#F5B84B] font-bold text-[11px]">4.8 m</span>
-                </div>
-                <div className="p-1.5 bg-[#101925] rounded border border-[#2A384A]">
-                  <span className="text-[#9BAABD] block">SUB-STEPS</span>
-                  <span className="text-[#EAF1F8] font-bold text-[11px]">4 / tick</span>
-                </div>
-              </div>
-
-              <div className="p-1.5 bg-[#1a2028] rounded border border-[#2A384A] flex items-center gap-1.5 font-mono text-[9px] text-[#9BAABD]">
-                <span className="material-symbols-outlined text-[13px] text-[#51dea3]">verified</span>
-                <span>C++ RK4 INTEGRATOR: Deterministic twin sync @ 50ms</span>
-              </div>
-            </div>
-          )}
-
-          {/* Center Top Camera Toolbar (Unified, non-overlapping) */}
-          <div className="pointer-events-auto flex items-center gap-1 bg-[#151F2D]/90 backdrop-blur-md px-2.5 py-1 rounded border border-[#2A384A] font-mono text-[10px] text-[#9BAABD] shadow-lg">
-            <span className="text-[10px] text-[#9BAABD] font-bold flex items-center gap-1 pr-1 border-r border-[#2A384A]">
-              <span className="material-symbols-outlined text-[13px] text-[#8ad2ff]">videocam</span>
-              <span className="hidden lg:inline">CAM</span>
-            </span>
-
-            <button
-              onClick={() => onUpdateControls({ cameraMode: 'FREE_VIEW' })}
-              className={`px-2 py-0.5 rounded transition-colors cursor-pointer ${
-                controls.cameraMode === 'FREE_VIEW' || controls.cameraMode === 'ORBIT_FREE' ? 'bg-[#1B2838] text-[#51dea3] font-bold' : 'hover:text-[#EAF1F8]'
-              }`}
-              title="Free View OrbitControls Mode (Drag to Orbit, Right-Click to Pan, Wheel to Zoom, WASD to Fly)"
-            >
-              FREE
-            </button>
-            <button
-              onClick={() => onUpdateControls({ cameraMode: 'FOLLOW_LEADER' })}
-              className={`px-2 py-0.5 rounded transition-colors cursor-pointer ${
-                controls.cameraMode === 'FOLLOW_LEADER' ? 'bg-[#1B2838] text-[#51dea3] font-bold' : 'hover:text-[#EAF1F8]'
-              }`}
-              title="Follow Leader Drone"
-            >
-              LDR #{String(metrics.currentLeaderId).padStart(2, '0')}
-            </button>
-            <button
-              onClick={() => onUpdateControls({ cameraMode: 'FOLLOW_SELECTED' })}
-              className={`px-2 py-0.5 rounded transition-colors cursor-pointer ${
-                controls.cameraMode === 'FOLLOW_SELECTED' ? 'bg-[#1B2838] text-[#8ad2ff] font-bold' : 'hover:text-[#EAF1F8]'
-              }`}
-              title="Follow Selected Drone"
-            >
-              SEL #{selectedDrone ? String(selectedDrone.id).padStart(2, '0') : '17'}
-            </button>
-            <button
-              onClick={() => onUpdateControls({ cameraMode: 'TOP_DOWN' })}
-              className={`px-2 py-0.5 rounded transition-colors cursor-pointer ${
-                controls.cameraMode === 'TOP_DOWN' ? 'bg-[#1B2838] text-[#8ad2ff] font-bold' : 'hover:text-[#EAF1F8]'
-              }`}
-              title="Top-Down Orthogonal View"
-            >
-              TOP-DOWN
-            </button>
-            <button
-              onClick={() => onUpdateControls({ cameraMode: 'SIDE_PROFILE' })}
-              className={`px-2 py-0.5 rounded transition-colors cursor-pointer ${
-                controls.cameraMode === 'SIDE_PROFILE' ? 'bg-[#1B2838] text-[#F5B84B] font-bold' : 'hover:text-[#EAF1F8]'
-              }`}
-              title="Side Profile View"
-            >
-              PROFILE
-            </button>
-            <button
-              onClick={() => onUpdateControls({ cameraMode: 'ISOMETRIC' })}
-              className={`px-2 py-0.5 rounded transition-colors cursor-pointer ${
-                controls.cameraMode === 'ISOMETRIC' ? 'bg-[#1B2838] text-[#d2c1ff] font-bold' : 'hover:text-[#EAF1F8]'
-              }`}
-              title="Isometric 45° Bird's Eye Tactical View"
-            >
-              ISO
-            </button>
-
-            <div className="h-4 w-px bg-[#2A384A] mx-0.5"></div>
-
-            <button
-              onClick={() => onUpdateControls({ showLinks: !controls.showLinks })}
-              className={`px-2 py-0.5 rounded transition-colors flex items-center gap-1 cursor-pointer ${
-                controls.showLinks ? 'bg-[#51dea3]/20 text-[#51dea3] font-bold' : 'text-[#9BAABD]'
-              }`}
-            >
-              LINKS: {controls.showLinks ? 'ON' : 'OFF'}
-            </button>
-            <button
-              onClick={() => onUpdateControls({ showTrails: !controls.showTrails })}
-              className={`px-2 py-0.5 rounded transition-colors flex items-center gap-1 cursor-pointer ${
-                controls.showTrails ? 'bg-[#8ad2ff]/20 text-[#8ad2ff] font-bold' : 'text-[#9BAABD]'
-              }`}
-            >
-              TRAILS: {controls.showTrails ? 'ON' : 'OFF'}
-            </button>
-
-            <div className="h-4 w-px bg-[#2A384A] mx-0.5"></div>
-
-            <button
-              onClick={() => setIsZenMode(true)}
-              className="px-2 py-0.5 rounded bg-[#101925] hover:bg-[#1B2838] text-[#8ad2ff] hover:text-white font-bold transition-all flex items-center gap-1 cursor-pointer"
-              title="Hide all UI overlays for full unobstructed 3D view (Shortcut: 'H')"
-            >
-              <span className="material-symbols-outlined text-[13px]">visibility_off</span>
-              <span>ZEN VIEW</span>
-            </button>
-          </div>
-
-          {/* Right Swarm Telemetry & Inspector Dock (Collapsible) */}
-          {isRightDockCollapsed ? (
-            <button
-              onClick={() => setIsRightDockCollapsed(false)}
-              className="pointer-events-auto bg-[#151F2D]/95 hover:bg-[#1C2C3F] border border-[#2A384A] hover:border-[#51dea3] rounded-lg px-2.5 py-2 font-mono text-xs text-[#51dea3] shadow-xl flex items-center gap-2 transition-all cursor-pointer"
-              title="Expand Swarm Telemetry & Inspector Dock"
-            >
-              <span className="material-symbols-outlined text-[14px] text-[#9BAABD]">chevron_left</span>
-              <span className="material-symbols-outlined text-[16px]">monitoring</span>
-              <span className="font-bold text-[11px] hidden sm:inline">TELEMETRY</span>
-            </button>
-          ) : (
-            <div className="pointer-events-auto w-[330px] bg-[#151F2D]/95 backdrop-blur-md rounded border border-[#2A384A] p-3 flex flex-col gap-2.5 shadow-xl max-h-[calc(100vh-140px)] overflow-y-auto">
-              {/* Swarm Health Snapshot */}
-              <div className="flex items-center justify-between pb-1.5 border-b border-[#2A384A]">
-                <span className="font-mono text-[11px] font-bold text-[#EAF1F8] tracking-wider flex items-center gap-1.5">
-                  <span className="material-symbols-outlined text-[15px] text-[#51dea3]">health_and_safety</span>
-                  SWARM HEALTH SNAPSHOT
-                </span>
-                <div className="flex items-center gap-1">
-                  <span className="font-mono text-[9px] text-[#51dea3] bg-[#51dea3]/10 px-1.5 py-0.5 rounded font-bold">
-                    ALL NOMINAL
-                  </span>
-                  <button
-                    onClick={() => setIsRightDockCollapsed(true)}
-                    className="p-0.5 rounded text-[#9BAABD] hover:text-white hover:bg-[#2A384A] transition-colors cursor-pointer"
-                    title="Collapse Telemetry Dock"
-                  >
-                    <span className="material-symbols-outlined text-[16px]">chevron_right</span>
-                  </button>
-                </div>
-              </div>
-
-          <div className="grid grid-cols-2 gap-1.5 font-mono text-[10px]">
-            <div className="p-2 bg-[#101925] rounded border border-[#2A384A] flex flex-col">
-              <span className="text-[#9BAABD] text-[9px]">ACTIVE AGENTS</span>
-              <span className="text-[#51dea3] font-bold text-[16px] leading-tight">
-                {metrics.activeCount} <span className="text-[#9BAABD] text-[11px]">/ {metrics.totalCount}</span>
-              </span>
-            </div>
-            <div className="p-2 bg-[#101925] rounded border border-[#2A384A] flex flex-col">
-              <span className="text-[#9BAABD] text-[9px]">COLLISIONS</span>
-              <span className="text-[#51dea3] font-bold text-[16px] leading-tight">
-                0 <span className="text-[#9BAABD] text-[9px]">EVENT</span>
-              </span>
-            </div>
-            <div className="p-2 bg-[#101925] rounded border border-[#2A384A] flex flex-col">
-              <span className="text-[#9BAABD] text-[9px]">AVG BATTERY</span>
-              <span className="text-[#8ad2ff] font-bold text-[16px] leading-tight">
-                {metrics.avgBattery}%
-              </span>
-            </div>
-            <div className="p-2 bg-[#101925] rounded border border-[#2A384A] flex flex-col">
-              <span className="text-[#9BAABD] text-[9px]">PACKET LOSS</span>
-              <span className="text-[#51dea3] font-bold text-[16px] leading-tight">
-                {metrics.packetLossRate}%
-              </span>
-            </div>
-          </div>
-
-          {/* Elected Swarm Leader Card */}
-          <div className="p-2 bg-[#101925] rounded border border-[#51dea3]/40 flex flex-col gap-1 font-mono text-[10px]">
-            <div className="flex items-center justify-between">
-              <span className="text-[#9BAABD] text-[9px]">ELECTED SWARM LEADER</span>
-              <span className="text-[#51dea3] font-bold">
-                DRONE #{String(metrics.currentLeaderId).padStart(2, '0')}
-              </span>
-            </div>
-            <div className="flex items-center justify-between text-[9px] text-[#9BAABD]">
-              <span>ELECTION RULE:</span>
-              <span className="text-[#EAF1F8]">MIN_ID_DISTRIBUTED</span>
-            </div>
-            <div className="flex items-center justify-between text-[9px] text-[#9BAABD]">
-              <span>BEACON INTERVAL:</span>
-              <span className="text-[#51dea3]">50ms (20.0 Hz)</span>
-            </div>
-          </div>
-
-          {/* Grid Coverage Ratio Circular Widget */}
-          <div className="p-2 bg-[#101925] rounded border border-[#2A384A] flex items-center justify-between font-mono">
-            <div className="flex flex-col">
-              <span className="text-[#9BAABD] text-[9px] tracking-wider">GRID COVERAGE RATIO</span>
-              <span className="text-[#8ad2ff] font-bold text-[18px] leading-tight">
-                {metrics.coverageRatio}%
-              </span>
-              <span className="text-[#9BAABD] text-[9px]">
-                {metrics.resolvedCells} / {metrics.totalCells} cells resolved
-              </span>
-            </div>
-
-            {/* Circular Progress SVG */}
-            <div className="relative w-12 h-12 flex items-center justify-center">
-              <svg className="w-full h-full transform -rotate-90" viewBox="0 0 36 36">
-                <path
-                  className="text-[#2A384A]"
-                  strokeWidth="3.5"
-                  stroke="currentColor"
-                  fill="none"
-                  d="M18 2.0845 a 15.9155 15.9155 0 0 1 0 31.831 a 15.9155 15.9155 0 0 1 0 -31.831"
-                />
-                <path
-                  className="text-[#8ad2ff]"
-                  strokeDasharray={`${metrics.coverageRatio}, 100`}
-                  strokeWidth="3.5"
-                  strokeLinecap="round"
-                  stroke="currentColor"
-                  fill="none"
-                  d="M18 2.0845 a 15.9155 15.9155 0 0 1 0 31.831 a 15.9155 15.9155 0 0 1 0 -31.831"
-                />
-              </svg>
-              <span className="absolute font-mono text-[10px] text-[#8ad2ff] font-bold">
-                {Math.round(metrics.coverageRatio)}%
-              </span>
-            </div>
-          </div>
-
-          {/* Selected Drone Inspection Panel */}
-          {selectedDrone && (
-            <div className="p-2.5 bg-[#101925] rounded border border-[#8ad2ff]/40 flex flex-col gap-1.5 font-mono text-[10px]">
-              <div className="flex items-center justify-between pb-1 border-b border-[#2A384A]">
-                <div className="flex items-center gap-1.5">
-                  <span className="w-2 h-2 rounded-full bg-[#8ad2ff] animate-pulse"></span>
-                  <span className="text-[#8ad2ff] font-bold text-[12px]">
-                    DRONE #{String(selectedDrone.id).padStart(2, '0')}
-                  </span>
-                </div>
-                <span className="text-[9px] px-1.5 py-0.5 rounded bg-[#1a2028] text-[#9BAABD] uppercase">
-                  {selectedDrone.role}
-                </span>
-              </div>
-
-              <div className="grid grid-cols-2 gap-1 text-[9px]">
-                <span className="text-[#9BAABD]">POSITION [X,Y,Z]:</span>
-                <span className="text-[#EAF1F8] text-right font-medium">
-                  {selectedDrone.position.x > 0 ? `+${selectedDrone.position.x.toFixed(1)}` : selectedDrone.position.x.toFixed(1)},{' '}
-                  {selectedDrone.position.z.toFixed(1)}, {selectedDrone.position.y.toFixed(1)}m
-                </span>
-
-                <span className="text-[#9BAABD]">VELOCITY MAGNITUDE:</span>
-                <span className="text-[#51dea3] text-right font-bold">
-                  {selectedDrone.speed.toFixed(1)} m/s
-                </span>
-
-                <span className="text-[#9BAABD]">PEER LINKS (&lt;60m):</span>
-                <span className="text-[#8ad2ff] text-right">
-                  {selectedDrone.neighborsCount} Neighbors
-                </span>
-
-                <span className="text-[#9BAABD]">BATTERY SOC:</span>
-                <span className={`text-right font-bold ${selectedDrone.battery < 30 ? 'text-[#F06B72]' : 'text-[#51dea3]'}`}>
-                  {selectedDrone.battery.toFixed(1)}%
-                </span>
-              </div>
-
-              <div className="grid grid-cols-2 gap-1.5 pt-1">
-                <button
-                  onClick={() => onUpdateControls({ cameraMode: 'FOLLOW_SELECTED' })}
-                  className="py-1 rounded bg-[#1a2028] border border-[#8ad2ff]/50 text-[#8ad2ff] hover:bg-[#8ad2ff]/10 transition-colors font-bold text-[9px] flex items-center justify-center gap-1"
-                >
-                  <span className="material-symbols-outlined text-[13px]">center_focus_strong</span>
-                  FOCUS 3D
-                </button>
-                <button
-                  onClick={() => simulationEngine.injectSensorDegradation(selectedDrone.id, 2.5)}
-                  className="py-1 rounded bg-[#101925] border border-[#F06B72]/50 text-[#F06B72] hover:bg-[#F06B72]/10 transition-colors font-bold text-[9px] flex items-center justify-center gap-1"
-                >
-                  <span className="material-symbols-outlined text-[13px]">bolt</span>
-                  INJECT FAULT
-                </button>
-              </div>
-            </div>
-          )}
-
-          {/* Event Audit Stream Snippet */}
-          <div className="flex flex-col gap-1">
-            <span className="font-mono text-[9px] text-[#9BAABD] tracking-wider">EVENT AUDIT STREAM</span>
-            <div className="p-2 bg-[#101925] rounded border border-[#2A384A] font-mono text-[9px] text-[#9BAABD] flex flex-col gap-1 max-h-[110px] overflow-y-auto">
-              {simulationEngine.events.slice(0, 4).map((ev) => (
-                <div key={ev.id} className="flex gap-1.5 leading-tight">
-                  <span className={ev.severity === 'CRIT' ? 'text-[#F06B72]' : ev.severity === 'WARN' ? 'text-[#F5B84B]' : 'text-[#8ad2ff]'}>
-                    [{ev.subsystem}]
-                  </span>
-                  <span className="text-[#EAF1F8] truncate">{ev.message}</span>
-                </div>
-              ))}
-            </div>
-          </div>
-        </div>
-      )}
-      </div>
-      )}
-
-      {/* Bottom Mission Copilot Floating Dock (Collapsible) */}
-      {!isZenMode && (
-        <div className="w-full max-w-4xl mx-auto pointer-events-none flex flex-col items-center gap-2">
-          {/* Active Proposal Card (if awaiting authorization and not copilot-collapsed) */}
-          {proposal && proposal.status === 'AWAITING_AUTHORIZATION' && !isCopilotCollapsed && (
-            <div className="w-full pointer-events-auto p-3 bg-[#151F2D]/95 backdrop-blur-md rounded border border-[#d2c1ff]/50 shadow-2xl flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-              <div className="flex items-start gap-3">
-                <div className="w-8 h-8 rounded bg-[#d2c1ff]/15 border border-[#d2c1ff]/40 flex items-center justify-center flex-shrink-0 text-[#d2c1ff]">
-                  <span className="material-symbols-outlined text-[18px]">auto_awesome</span>
-                </div>
-                <div className="flex flex-col">
-                  <div className="flex items-center gap-2 flex-wrap">
-                    <span className="font-mono text-[10px] text-[#d2c1ff] font-bold">
-                      PROPOSAL #{proposal.requestId}
-                    </span>
-                    <span className="px-1.5 py-0.5 rounded bg-[#F5B84B]/20 text-[#F5B84B] font-mono text-[9px] font-semibold border border-[#F5B84B]/40">
-                      AWAITING AUTHORIZATION
-                    </span>
-                    <span className="font-mono text-[9px] text-[#9BAABD]">
-                      TOOL: <strong className="text-[#8ad2ff]">{proposal.tool}</strong>
-                    </span>
-                  </div>
-                  <p className="font-sans text-[12px] text-[#EAF1F8] mt-0.5 font-medium">
-                    {proposal.summary}
-                  </p>
-                  <div className="flex items-center gap-2 mt-1 font-mono text-[9px] text-[#9BAABD]">
-                    {proposal.auditChecks.map((check, i) => (
-                      <span key={i} className="flex items-center gap-1">
-                        <span className="material-symbols-outlined text-[12px] text-[#51dea3]">check_circle</span>
-                        {check}
-                      </span>
-                    ))}
-                  </div>
-                </div>
-              </div>
-
-              <div className="flex items-center gap-2 flex-shrink-0">
-                <button
-                  onClick={handleDiscardProposal}
-                  className="px-3 py-1.5 rounded bg-[#101925] border border-[#2A384A] text-[#9BAABD] hover:text-[#EAF1F8] font-mono text-[10px] font-semibold transition-colors cursor-pointer"
-                >
-                  DISCARD
-                </button>
-                <button
-                  onClick={handleApproveProposal}
-                  className="px-3.5 py-1.5 rounded bg-[#00b17a] text-[#003824] hover:brightness-110 font-mono text-[10px] font-bold shadow-md transition-all flex items-center gap-1.5 cursor-pointer"
-                >
-                  <span className="material-symbols-outlined text-[14px]">done_all</span>
-                  APPROVE & TRANSMIT
-                </button>
-              </div>
-            </div>
-          )}
-
-          {/* Command Input Dock Bar (Collapsible) */}
-          {isCopilotCollapsed ? (
-            <div className="flex justify-center w-full pointer-events-none">
-              <button
-                onClick={() => setIsCopilotCollapsed(false)}
-                className="pointer-events-auto bg-[#101925]/95 hover:bg-[#152335] border border-[#2A384A] hover:border-[#d2c1ff] rounded-t-lg px-4 py-1.5 font-mono text-xs text-[#d2c1ff] shadow-2xl flex items-center gap-2 transition-all cursor-pointer"
-                title="Expand Gemini Mission Copilot"
-              >
-                <span className="material-symbols-outlined text-[16px]">psychology</span>
-                <span className="font-bold">MISSION COPILOT</span>
-                <span className="text-[#9BAABD] text-[10px] hidden sm:inline">• TOOL-USE ENGINE ONLINE</span>
-                <span className="material-symbols-outlined text-[14px] text-[#9BAABD]">expand_less</span>
-              </button>
-            </div>
-          ) : (
-            <div className="w-full pointer-events-auto bg-[#101925]/95 backdrop-blur-md rounded border border-[#2A384A] p-2 flex flex-col gap-1.5 shadow-2xl">
-              <div className="flex items-center justify-between px-1">
-                <div className="flex items-center gap-1.5 font-mono text-[9px] text-[#d2c1ff]">
-                  <span className="material-symbols-outlined text-[13px]">psychology</span>
-                  <span>GEMINI FLASH MISSION COPILOT</span>
-                  <span className="text-[#9BAABD]">• TOOL-USE ENGINE ONLINE</span>
-                </div>
-                <div className="flex items-center gap-2 font-mono text-[9px] text-[#9BAABD]">
-                  <label className="flex items-center gap-1 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={useThinking}
-                      onChange={(e) => setUseThinking(e.target.checked)}
-                      className="accent-[#d2c1ff]"
-                    />
-                    <span className={useThinking ? 'text-[#d2c1ff] font-semibold' : ''}>High Thinking (Argon)</span>
-                  </label>
-                  <span>DISPATCH LATENCY: 142ms</span>
-                  <button
-                    type="button"
-                    onClick={() => setIsCopilotCollapsed(true)}
-                    className="p-0.5 rounded text-[#9BAABD] hover:text-white hover:bg-[#2A384A] transition-colors cursor-pointer ml-1"
-                    title="Collapse Mission Copilot"
-                  >
-                    <span className="material-symbols-outlined text-[16px]">expand_more</span>
-                  </button>
-                </div>
-              </div>
-
-              <form
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  handleSendPrompt();
-                }}
-                className="flex items-center gap-2"
-              >
-                <div className="relative flex-1">
-                  <input
-                    type="text"
-                    value={cmdInput}
-                    onChange={(e) => setCmdInput(e.target.value)}
-                    placeholder="Instruct swarm: e.g. 'Deploy 16 reserve drones to North-Bravo', 'Tighten formation radius to 12m'..."
-                    className="w-full bg-[#151F2D] border border-[#2A384A] px-3 py-1.5 rounded font-mono text-[12px] text-[#EAF1F8] placeholder-[#9BAABD]/60 focus:outline-none focus:border-[#d2c1ff]"
-                  />
-                  {isAiSubmitting && (
-                    <div className="absolute right-3 top-2 flex items-center gap-1 text-[#d2c1ff] font-mono text-[10px]">
-                      <span className="material-symbols-outlined text-[14px] animate-spin">sync</span>
-                      <span>Synthesizing...</span>
-                    </div>
-                  )}
-                </div>
-
-                <button
-                  type="submit"
-                  disabled={isAiSubmitting || !cmdInput.trim()}
-                  className="px-4 py-1.5 rounded bg-[#45b9f4] text-[#00344b] font-mono text-[11px] font-bold hover:brightness-110 active:scale-95 disabled:opacity-50 transition-all flex items-center gap-1 cursor-pointer"
-                >
-                  <span>SEND</span>
-                  <span className="material-symbols-outlined text-[14px]">send</span>
-                </button>
-              </form>
-
-              {/* Quick Ops Chips */}
-              <div className="flex items-center gap-1.5 font-mono text-[9px] text-[#9BAABD] overflow-x-auto pt-0.5">
-                <span className="text-[#9BAABD] font-semibold flex-shrink-0">QUICK OPS:</span>
-                {[
-                  'Tighten formation radius to 10m',
-                  'Deploy 16 reserve agents',
-                  'Simulate 15% Packet Loss',
-                  'Trigger Leader Re-election',
-                  'Switch to Mountain Valley'
-                ].map((op) => (
-                  <button
-                    key={op}
-                    type="button"
-                    onClick={() => handleSendPrompt(op)}
-                    className="px-2 py-0.5 rounded bg-[#151F2D] border border-[#2A384A] text-[#9BAABD] hover:text-[#8ad2ff] hover:border-[#8ad2ff]/40 whitespace-nowrap transition-colors cursor-pointer"
-                  >
-                    {op}
+                    {filter}
                   </button>
                 ))}
               </div>
             </div>
+
+            <div className="flex flex-col gap-1 max-h-48 overflow-y-auto pr-1 scrollbar-thin scrollbar-thumb-white/10">
+              {drones.slice(0, 14).map((drone) => {
+                const isSelected = activeDrone?.id === drone.id;
+                const speedKmh = (drone.speed * 3.6).toFixed(1);
+                const altM = drone.position.y.toFixed(0);
+
+                return (
+                  <div
+                    key={drone.id}
+                    onClick={() => onSelectDrone(drone.id)}
+                    className={`flex items-center justify-between p-2 rounded-xl cursor-pointer transition-all border ${
+                      isSelected
+                        ? 'bg-[#1a2333]/90 border-[#38bdf8]/50 shadow-md'
+                        : 'bg-white/3 border-transparent hover:bg-white/6 hover:border-white/10'
+                    }`}
+                  >
+                    <div className="flex items-center gap-2">
+                      <span className="material-symbols-outlined text-[16px] text-slate-400">
+                        {drone.id === 0 ? 'star' : 'navigation'}
+                      </span>
+                      <div className="flex flex-col">
+                        <span className="font-mono text-xs font-bold text-white">
+                          {drone.id === 0 ? 'DF-LEADER' : `DF-${1020 + drone.id}`}
+                        </span>
+                        <span className="font-mono text-[9px] text-slate-400">
+                          {speedKmh} km/h · {altM}m
+                        </span>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-1.5">
+                      <span className="w-1.5 h-1.5 rounded-full bg-[#22c55e]" />
+                      <span className="font-mono text-[10px] text-slate-300">
+                        {drone.id === 0 ? 'Lead' : 'Patrol'}
+                      </span>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* CARD 3: PLATFORM HEALTH */}
+          <div className="bg-[#12161f]/85 backdrop-blur-xl border border-white/10 rounded-2xl p-3.5 shadow-2xl flex flex-col gap-2">
+            <div className="flex items-center justify-between text-[11px] font-mono tracking-wider text-slate-400 font-semibold border-b border-white/10 pb-2">
+              <span className="flex items-center gap-1.5">
+                <span className="material-symbols-outlined text-[14px] text-[#22c55e]">health_and_safety</span>
+                PLATFORM HEALTH
+              </span>
+              <span className="text-[10px] text-[#51dea3] font-mono">NOMINAL</span>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2 font-mono text-[11px] pt-1">
+              <div className="bg-black/30 rounded-xl p-2 border border-white/5 flex items-center justify-between">
+                <span className="text-slate-400 text-[10px]">BATTERY</span>
+                <span className="font-bold text-[#51dea3]">9/10</span>
+              </div>
+              <div className="bg-black/30 rounded-xl p-2 border border-white/5 flex items-center justify-between">
+                <span className="text-slate-400 text-[10px]">PROPULSION</span>
+                <span className="font-bold text-[#51dea3]">10/10</span>
+              </div>
+              <div className="bg-black/30 rounded-xl p-2 border border-white/5 flex items-center justify-between">
+                <span className="text-slate-400 text-[10px]">STORAGE</span>
+                <span className="font-bold text-[#38bdf8]">5/10</span>
+              </div>
+              <div className="bg-black/30 rounded-xl p-2 border border-white/5 flex items-center justify-between">
+                <span className="text-slate-400 text-[10px]">PAYLOAD</span>
+                <span className="font-bold text-[#51dea3]">9/10</span>
+              </div>
+            </div>
+          </div>
+
+          {/* CARD 4: EVENT LOG */}
+          <div className="bg-[#12161f]/85 backdrop-blur-xl border border-white/10 rounded-2xl p-3.5 shadow-2xl flex flex-col gap-2">
+            <div className="flex items-center justify-between text-[11px] font-mono tracking-wider text-slate-400 font-semibold border-b border-white/10 pb-1.5">
+              <span className="flex items-center gap-1.5">
+                <span className="material-symbols-outlined text-[14px] text-amber-400">notifications</span>
+                EVENT LOG
+              </span>
+              <div className="flex items-center gap-1 text-[9px]">
+                {(['ALL', 'ALERTS', 'INFO'] as const).map((tag) => (
+                  <button
+                    key={tag}
+                    onClick={() => setEventFilter(tag)}
+                    className={`px-1.5 py-0.5 rounded cursor-pointer ${
+                      eventFilter === tag
+                        ? 'bg-white/15 text-white font-bold'
+                        : 'text-slate-400 hover:text-white'
+                    }`}
+                  >
+                    {tag}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="flex flex-col gap-1.5 font-mono text-[10px] max-h-36 overflow-y-auto pr-1 scrollbar-thin scrollbar-thumb-white/10">
+              <div className="bg-amber-500/10 border border-amber-500/30 rounded-xl p-2 flex items-start gap-2 text-amber-300">
+                <span className="px-1 py-0.5 rounded bg-amber-500/20 text-[9px] font-bold">ALERT</span>
+                <div className="flex-1">
+                  <div className="flex justify-between">
+                    <span className="font-bold">DF-1024</span>
+                    <span className="text-slate-400 text-[9px]">02:35:20</span>
+                  </div>
+                  <div className="text-slate-300 text-[10px]">Low canyon shear wind 14kt</div>
+                </div>
+              </div>
+
+              <div className="bg-white/5 border border-white/5 rounded-xl p-2 flex items-start gap-2 text-slate-300">
+                <span className="px-1 py-0.5 rounded bg-[#38bdf8]/20 text-[#38bdf8] text-[9px] font-bold">MISSION</span>
+                <div className="flex-1">
+                  <div className="flex justify-between">
+                    <span className="font-bold text-white">DF-1022</span>
+                    <span className="text-slate-400 text-[9px]">02:31:02</span>
+                  </div>
+                  <div className="text-slate-300 text-[10px]">Locked street corridor vector</div>
+                </div>
+              </div>
+
+              <div className="bg-white/5 border border-white/5 rounded-xl p-2 flex items-start gap-2 text-slate-300">
+                <span className="px-1 py-0.5 rounded bg-[#22c55e]/20 text-[#51dea3] text-[9px] font-bold">INFO</span>
+                <div className="flex-1">
+                  <div className="flex justify-between">
+                    <span className="font-bold text-white">DF-1021</span>
+                    <span className="text-slate-400 text-[9px]">01:24:21</span>
+                  </div>
+                  <div className="text-slate-300 text-[10px]">Obstacle avoidance field engaged</div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {!showLeftDeck && (
+        <button
+          onClick={() => setShowLeftDeck(true)}
+          className="absolute left-2 top-6 z-20 w-8 h-10 bg-[#12161f]/90 border border-white/10 rounded-r-lg flex items-center justify-center text-slate-300 hover:text-white pointer-events-auto transition-colors shadow-xl cursor-pointer"
+          title="Open Fleet Deck"
+        >
+          <span className="material-symbols-outlined text-[18px]">chevron_right</span>
+        </button>
+      )}
+
+      {/* RIGHT FLOATING AVIONICS & FPV DECK */}
+      <div
+        className={`absolute top-4 right-4 bottom-24 z-20 flex flex-col gap-3 transition-all duration-300 ease-out ${
+          showRightDeck ? 'translate-x-0 opacity-100 w-84' : 'translate-x-[calc(100%+16px)] opacity-0 w-84'
+        }`}
+      >
+        <button
+          onClick={() => setShowRightDeck((prev) => !prev)}
+          className="absolute -left-7 top-6 w-6 h-12 bg-[#12161f]/90 border border-white/10 rounded-l-lg flex items-center justify-center text-slate-400 hover:text-white pointer-events-auto transition-colors shadow-lg cursor-pointer"
+          title={showRightDeck ? 'Collapse Avionics Deck' : 'Expand Avionics Deck'}
+        >
+          <span className="material-symbols-outlined text-[16px]">
+            {showRightDeck ? 'chevron_right' : 'chevron_left'}
+          </span>
+        </button>
+
+        <div className="flex-1 flex flex-col gap-3 overflow-y-auto pl-1 pointer-events-auto scrollbar-thin scrollbar-thumb-white/10">
+          {/* CARD 1: FPV GIMBAL & TARGETING HUD */}
+          <div className="bg-[#12161f]/85 backdrop-blur-xl border border-white/10 rounded-2xl p-3 shadow-2xl flex flex-col gap-2">
+            <div className="flex items-center justify-between text-[11px] font-mono tracking-wider text-slate-400 font-semibold border-b border-white/10 pb-1.5">
+              <span className="flex items-center gap-1.5">
+                <span className="material-symbols-outlined text-[14px] text-[#ef4444]">videocam</span>
+                LIVE FPV GIMBAL CAM
+              </span>
+              <div className="flex items-center gap-2">
+                <span className="px-1.5 py-0.5 rounded bg-red-500/20 text-[#ef4444] text-[9px] font-bold flex items-center gap-1">
+                  <span className="w-1.5 h-1.5 rounded-full bg-[#ef4444] animate-ping" />
+                  REC 4K
+                </span>
+                <button
+                  onClick={() => setShowFpvHud((prev) => !prev)}
+                  className="text-slate-400 hover:text-white cursor-pointer"
+                  title="Toggle HUD details"
+                >
+                  <span className="material-symbols-outlined text-[14px]">tune</span>
+                </button>
+              </div>
+            </div>
+
+            {/* Synthetic Camera Viewport with Pitch Ladder & Airspeed HUD */}
+            <div className="relative w-full h-44 rounded-xl overflow-hidden bg-slate-950 border border-white/10 flex items-center justify-center">
+              <div
+                className="absolute inset-0 bg-cover bg-center opacity-70 filter contrast-125"
+                style={{
+                  backgroundImage:
+                    'radial-gradient(ellipse at 50% 60%, rgba(30, 58, 138, 0.4) 0%, rgba(9, 11, 14, 0.95) 100%)'
+                }}
+              />
+
+              <div
+                className="absolute inset-0 opacity-15 pointer-events-none"
+                style={{
+                  backgroundImage:
+                    'linear-gradient(rgba(81, 222, 163, 0.4) 1px, transparent 1px), linear-gradient(90deg, rgba(81, 222, 163, 0.4) 1px, transparent 1px)',
+                  backgroundSize: '24px 24px'
+                }}
+              />
+
+              {/* Left Airspeed Tape */}
+              <div className="absolute left-2 top-4 bottom-4 w-12 bg-black/40 backdrop-blur-sm rounded border border-[#51dea3]/30 flex flex-col justify-between py-1 px-1.5 text-[9px] font-mono text-[#51dea3]">
+                <span>45.0</span>
+                <span>40.0</span>
+                <div className="bg-[#22c55e]/30 px-1 py-0.5 rounded border border-[#22c55e] font-bold text-white text-[10px]">
+                  34.3 ▸
+                </div>
+                <span>30.0</span>
+                <span>25.0</span>
+              </div>
+
+              {/* Right Altitude Tape */}
+              <div className="absolute right-2 top-4 bottom-4 w-12 bg-black/40 backdrop-blur-sm rounded border border-[#51dea3]/30 flex flex-col justify-between py-1 px-1.5 text-[9px] font-mono text-[#51dea3] text-right">
+                <span>300</span>
+                <span>280</span>
+                <div className="bg-[#22c55e]/30 px-1 py-0.5 rounded border border-[#22c55e] font-bold text-white text-[10px]">
+                  ◂ 258
+                </div>
+                <span>240</span>
+                <span>220</span>
+              </div>
+
+              {/* Center Boresight Crosshair */}
+              <div className="relative flex flex-col items-center justify-center">
+                <div className="w-16 h-px bg-[#51dea3]/70 mb-2 flex justify-between">
+                  <div className="w-2 h-1 border-t-2 border-l-2 border-[#51dea3]" />
+                  <div className="w-2 h-1 border-t-2 border-r-2 border-[#51dea3]" />
+                </div>
+                <div className="w-10 h-10 rounded-full border border-[#51dea3]/60 flex items-center justify-center relative">
+                  <div className="w-2 h-2 rounded-full bg-[#51dea3]" />
+                  <div className="absolute -top-1 w-0.5 h-2 bg-[#51dea3]" />
+                  <div className="absolute -bottom-1 w-0.5 h-2 bg-[#51dea3]" />
+                  <div className="absolute -left-1 w-2 h-0.5 bg-[#51dea3]" />
+                  <div className="absolute -right-1 w-2 h-0.5 bg-[#51dea3]" />
+                </div>
+                <div className="w-16 h-px bg-[#51dea3]/70 mt-2 flex justify-between">
+                  <div className="w-2 h-1 border-b-2 border-l-2 border-[#51dea3]" />
+                  <div className="w-2 h-1 border-b-2 border-r-2 border-[#51dea3]" />
+                </div>
+
+                <div className="absolute -top-7 -right-12 px-1.5 py-0.5 rounded bg-black/60 border border-[#f97316] text-[#f97316] font-mono text-[8px] font-bold">
+                  LOCKED [SNIPER-04]
+                </div>
+              </div>
+
+              <div className="absolute bottom-1 left-16 right-16 flex justify-between text-[9px] font-mono text-slate-300">
+                <span>HDG 168°</span>
+                <span>PITCH -2.4°</span>
+                <span>ROLL +0.8°</span>
+              </div>
+            </div>
+          </div>
+
+          {/* CARD 2: AIRFRAME SYSTEM STATUS & PAYLOAD */}
+          <div className="bg-[#12161f]/85 backdrop-blur-xl border border-white/10 rounded-2xl p-3.5 shadow-2xl flex flex-col gap-2.5">
+            <div className="flex items-center justify-between text-[11px] font-mono tracking-wider text-slate-400 font-semibold border-b border-white/10 pb-1.5">
+              <span className="flex items-center gap-1.5">
+                <span className="material-symbols-outlined text-[14px] text-[#51dea3]">tune</span>
+                AIRFRAME SYSTEM STATUS
+              </span>
+              <span className="text-white font-bold">85%</span>
+            </div>
+
+            <div className="flex items-center gap-1">
+              {Array.from({ length: 10 }).map((_, i) => (
+                <div
+                  key={i}
+                  className={`h-2 flex-1 rounded-sm transition-all duration-300 ${
+                    i < 8
+                      ? 'bg-[#22c55e] shadow-[0_0_8px_rgba(34,197,94,0.6)]'
+                      : 'bg-white/10'
+                  }`}
+                />
+              ))}
+            </div>
+
+            <div className="flex flex-col gap-1.5 font-mono text-[11px] pt-1">
+              <div className="flex justify-between items-center text-slate-300">
+                <span className="text-[10px] text-slate-400">AIRFRAME INTEGRITY</span>
+                <span className="text-[#51dea3] font-bold">92%</span>
+              </div>
+              <div className="w-full bg-white/5 h-1.5 rounded-full overflow-hidden">
+                <div className="bg-[#51dea3] h-full rounded-full" style={{ width: '92%' }} />
+              </div>
+
+              <div className="flex justify-between items-center text-slate-300 pt-1">
+                <span className="text-[10px] text-slate-400">ENVIRONMENT SENSING</span>
+                <span className="text-[#38bdf8] font-bold">84%</span>
+              </div>
+              <div className="w-full bg-white/5 h-1.5 rounded-full overflow-hidden">
+                <div className="bg-[#38bdf8] h-full rounded-full" style={{ width: '84%' }} />
+              </div>
+            </div>
+
+            <div className="border-t border-white/10 pt-2 flex flex-col gap-1.5">
+              <div className="flex justify-between items-center font-mono text-[10px] text-slate-400">
+                <span>PAYLOAD STATUS</span>
+                <span className="text-white font-bold">65%</span>
+              </div>
+
+              <div className="grid grid-cols-3 gap-2 font-mono text-[10px] text-center pt-1">
+                <div className="bg-black/30 rounded-xl p-2 border border-white/5 flex flex-col items-center">
+                  <div className="w-full h-8 flex items-end justify-center mb-1">
+                    <div className="w-4 bg-[#51dea3] rounded-t" style={{ height: '62%' }} />
+                  </div>
+                  <span className="text-[9px] text-slate-400">EO/IR</span>
+                  <span className="font-bold text-[#51dea3]">62%</span>
+                </div>
+
+                <div className="bg-black/30 rounded-xl p-2 border border-white/5 flex flex-col items-center">
+                  <div className="w-full h-8 flex items-end justify-center mb-1">
+                    <div className="w-4 bg-[#38bdf8] rounded-t" style={{ height: '44%' }} />
+                  </div>
+                  <span className="text-[9px] text-slate-400">RADAR</span>
+                  <span className="font-bold text-[#38bdf8]">44%</span>
+                </div>
+
+                <div className="bg-black/30 rounded-xl p-2 border border-white/5 flex flex-col items-center">
+                  <div className="w-full h-8 flex items-end justify-center mb-1">
+                    <div className="w-4 bg-[#f97316] rounded-t" style={{ height: '41%' }} />
+                  </div>
+                  <span className="text-[9px] text-slate-400">COMMS</span>
+                  <span className="font-bold text-[#f97316]">41%</span>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          {/* CARD 3: BATTERY MODULE & FFT EQUALIZER SPECTRUM */}
+          <div className="bg-[#12161f]/85 backdrop-blur-xl border border-white/10 rounded-2xl p-3.5 shadow-2xl flex flex-col gap-2.5">
+            <div className="flex items-center justify-between text-[11px] font-mono tracking-wider text-slate-400 font-semibold border-b border-white/10 pb-1.5">
+              <span className="flex items-center gap-1.5">
+                <span className="material-symbols-outlined text-[14px] text-[#22c55e]">battery_charging_full</span>
+                BATTERY MODULE
+              </span>
+              <span className="text-[#51dea3] font-bold text-sm">84.2%</span>
+            </div>
+
+            <div className="flex items-center justify-between font-mono text-[11px]">
+              <div className="flex flex-col">
+                <span className="text-[10px] text-slate-400">CURRENT / VOLTAGE</span>
+                <span className="font-bold text-white text-xs">18.7 A · 22.8 V</span>
+              </div>
+              <div className="flex flex-col text-right">
+                <span className="text-[10px] text-slate-400">ENDURANCE</span>
+                <span className="font-bold text-[#51dea3] text-xs">2h 50m</span>
+              </div>
+            </div>
+
+            {/* FFT Audio / Vibration Spectrum Equalizer */}
+            <div className="border-t border-white/10 pt-2 flex flex-col gap-1.5">
+              <div className="flex justify-between items-center font-mono text-[10px]">
+                <span className="text-slate-400">PROPULSION FFT SPECTRUM</span>
+                <span className="text-[#51dea3] font-bold">NOMINAL (93%)</span>
+              </div>
+
+              <div className="h-14 bg-black/40 rounded-xl p-1.5 border border-white/5 flex items-end justify-between gap-1">
+                {fftBars.map((height, i) => {
+                  let barColor = 'bg-[#22c55e]';
+                  if (i > 18) barColor = 'bg-[#f97316]';
+                  else if (i > 24) barColor = 'bg-[#ef4444]';
+
+                  return (
+                    <div
+                      key={i}
+                      className={`flex-1 ${barColor} rounded-t-sm transition-all duration-150`}
+                      style={{ height: `${height}%` }}
+                    />
+                  );
+                })}
+              </div>
+
+              <div className="flex justify-between text-[9px] font-mono text-slate-500 px-0.5">
+                <span>100 Hz</span>
+                <span>1.2 kHz</span>
+                <span>8.0 kHz</span>
+                <span>20 kHz</span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {!showRightDeck && (
+        <button
+          onClick={() => setShowRightDeck(true)}
+          className="absolute right-2 top-6 z-20 w-8 h-10 bg-[#12161f]/90 border border-white/10 rounded-l-lg flex items-center justify-center text-slate-300 hover:text-white pointer-events-auto transition-colors shadow-xl cursor-pointer"
+          title="Open Avionics Deck"
+        >
+          <span className="material-symbols-outlined text-[18px]">chevron_left</span>
+        </button>
+      )}
+
+      {/* BOTTOM FLOATING TACTICAL FLIGHT DECK */}
+      <div
+        className={`absolute bottom-3 left-4 right-4 z-20 transition-all duration-300 ease-out ${
+          showBottomDeck ? 'translate-y-0 opacity-100' : 'translate-y-[calc(100%-12px)] opacity-80'
+        }`}
+      >
+        <div className="flex flex-col gap-2 max-w-7xl mx-auto">
+          {/* Waypoint Breadcrumb Corridor */}
+          <div className="bg-[#12161f]/85 backdrop-blur-xl border border-white/10 rounded-2xl px-5 py-2.5 shadow-2xl flex items-center justify-between pointer-events-auto">
+            <div className="flex items-center gap-3">
+              <span className="font-mono text-[10px] text-slate-400 tracking-widest font-semibold flex items-center gap-1.5">
+                <span className="material-symbols-outlined text-[14px] text-[#f97316]">timeline</span>
+                MISSION CORRIDOR
+              </span>
+            </div>
+
+            {/* Waypoints Trail Ribbon */}
+            <div className="flex items-center gap-2 font-mono text-xs">
+              <span className="px-2 py-0.5 rounded-full bg-[#22c55e]/20 text-[#51dea3] border border-[#22c55e]/40 font-bold text-[10px]">
+                LAUNCH
+              </span>
+              <span className="text-white/20">┈┈</span>
+
+              {['WP1', 'WP2', 'WP3', 'WP4'].map((wp) => {
+                const isActive = activeWaypoints === wp;
+                return (
+                  <React.Fragment key={wp}>
+                    <button
+                      onClick={() => setActiveWaypoints(wp)}
+                      className={`px-2.5 py-0.5 rounded-full font-bold text-[11px] transition-all cursor-pointer flex items-center gap-1 ${
+                        isActive
+                          ? 'bg-[#f97316] text-black shadow-[0_0_12px_rgba(249,115,22,0.8)] scale-105'
+                          : 'bg-white/5 text-slate-300 hover:bg-white/10 border border-white/10'
+                      }`}
+                    >
+                      {isActive && <span className="w-1.5 h-1.5 rounded-full bg-black animate-ping" />}
+                      {wp}
+                    </button>
+                    <span className="text-white/20">┈┈</span>
+                  </React.Fragment>
+                );
+              })}
+
+              <span className="px-2 py-0.5 rounded-full bg-white/5 text-slate-400 border border-white/10 text-[10px] font-bold">
+                RTL
+              </span>
+            </div>
+
+            <button
+              onClick={() => setShowBottomDeck((prev) => !prev)}
+              className="text-slate-400 hover:text-white p-1 rounded transition-colors cursor-pointer"
+              title={showBottomDeck ? 'Collapse Flight Deck' : 'Expand Flight Deck'}
+            >
+              <span className="material-symbols-outlined text-[18px]">
+                {showBottomDeck ? 'keyboard_arrow_down' : 'keyboard_arrow_up'}
+              </span>
+            </button>
+          </div>
+
+          {/* 3 Bottom Cards */}
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-3 pointer-events-auto">
+            {/* CARD 1: MISSION STATUS */}
+            <div className="bg-[#12161f]/85 backdrop-blur-xl border border-white/10 rounded-2xl p-3.5 shadow-2xl flex items-center gap-4">
+              <div className="relative w-20 h-20 flex-shrink-0 flex items-center justify-center">
+                <svg className="w-20 h-20 -rotate-90">
+                  <circle
+                    cx="40"
+                    cy="40"
+                    r="32"
+                    stroke="rgba(255,255,255,0.1)"
+                    strokeWidth="6"
+                    fill="transparent"
+                  />
+                  <circle
+                    cx="40"
+                    cy="40"
+                    r="32"
+                    stroke="#f97316"
+                    strokeWidth="6"
+                    strokeDasharray={200}
+                    strokeDashoffset={200 - (200 * 82) / 100}
+                    strokeLinecap="round"
+                    fill="transparent"
+                    className="transition-all duration-1000 shadow-[0_0_12px_rgba(249,115,22,0.6)]"
+                  />
+                </svg>
+                <div className="absolute inset-0 flex flex-col items-center justify-center">
+                  <span className="font-mono text-base font-bold text-white">82%</span>
+                  <span className="font-mono text-[8px] text-slate-400">COMPLETE</span>
+                </div>
+              </div>
+
+              <div className="flex-1 flex flex-col gap-1 font-mono text-[11px]">
+                <div className="text-[10px] text-slate-400 font-semibold tracking-wider flex items-center gap-1.5 border-b border-white/10 pb-1">
+                  <span className="material-symbols-outlined text-[12px] text-[#f97316]">explore</span>
+                  MISSION STATUS
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-slate-400 text-[10px]">STATE / PHASE:</span>
+                  <span className="text-white font-bold">EN ROUTE · CRUISE</span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-slate-400 text-[10px]">NEXT WAYPOINT:</span>
+                  <span className="text-[#f97316] font-bold">{activeWaypoints}</span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-slate-400 text-[10px]">ETA (RETURN):</span>
+                  <span className="text-[#51dea3] font-bold">00:47:57 (24.7 km)</span>
+                </div>
+              </div>
+            </div>
+
+            {/* CARD 2: FLIGHT MODE */}
+            <div className="bg-[#12161f]/85 backdrop-blur-xl border border-white/10 rounded-2xl p-3.5 shadow-2xl flex flex-col justify-between gap-2">
+              <div className="flex items-center justify-between font-mono text-[11px] border-b border-white/10 pb-1.5">
+                <span className="text-[10px] text-slate-400 font-semibold tracking-wider flex items-center gap-1.5">
+                  <span className="material-symbols-outlined text-[12px] text-[#22c55e]">gamepad</span>
+                  FLIGHT MODE
+                </span>
+                <div className="flex items-center gap-2">
+                  <span className="text-slate-400 text-[10px]">RC OVERRIDE: INACTIVE</span>
+                  <button
+                    onClick={() => setFlightMode((m) => (m === 'AUTO' ? 'MANUAL' : 'AUTO'))}
+                    className={`px-2 py-0.5 rounded font-bold text-[10px] cursor-pointer transition-colors ${
+                      flightMode === 'AUTO'
+                        ? 'bg-[#22c55e]/20 text-[#51dea3] border border-[#22c55e]/50'
+                        : 'bg-amber-500/20 text-amber-300 border border-amber-500/50'
+                    }`}
+                  >
+                    {flightMode}
+                  </button>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-5 gap-1.5 font-mono text-[10px]">
+                {(
+                  [
+                    { key: 'nav', label: 'NAV', icon: 'navigation' },
+                    { key: 'alt', label: 'ALT', icon: 'height' },
+                    { key: 'spd', label: 'SPD', icon: 'speed' },
+                    { key: 'hdg', label: 'HDG', icon: 'explore' },
+                    { key: 'rtl', label: 'RTL', icon: 'home' }
+                  ] as const
+                ).map(({ key, label, icon }) => {
+                  const active = tacticalToggles[key];
+                  return (
+                    <button
+                      key={key}
+                      onClick={() =>
+                        setTacticalToggles((prev) => ({ ...prev, [key]: !prev[key] }))
+                      }
+                      className={`flex flex-col items-center justify-center p-1.5 rounded-xl border transition-all cursor-pointer ${
+                        active
+                          ? 'bg-[#1a2b22] border-[#22c55e]/60 text-white shadow-[0_0_8px_rgba(34,197,94,0.3)]'
+                          : 'bg-white/5 border-white/5 text-slate-400 hover:bg-white/10'
+                      }`}
+                    >
+                      <span className="material-symbols-outlined text-[14px] mb-0.5">
+                        {icon}
+                      </span>
+                      <span className="font-bold">{label}</span>
+                      <span
+                        className={`w-1.5 h-1.5 rounded-full mt-1 ${
+                          active ? 'bg-[#22c55e]' : 'bg-slate-600'
+                        }`}
+                      />
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* CARD 3: NAVIGATION & GEMINI MISSION COPILOT */}
+            <div className="bg-[#12161f]/85 backdrop-blur-xl border border-white/10 rounded-2xl p-3.5 shadow-2xl flex flex-col justify-between gap-2">
+              <div className="flex items-center justify-between font-mono text-[11px] border-b border-white/10 pb-1.5">
+                <span className="text-[10px] text-slate-400 font-semibold tracking-wider flex items-center gap-1.5">
+                  <span className="material-symbols-outlined text-[12px] text-[#38bdf8]">auto_awesome</span>
+                  GEMINI COPILOT & NAV
+                </span>
+                <span className="text-[10px] text-slate-400">DIST: <b className="text-white">9.37 km</b></span>
+              </div>
+
+              <div className="flex items-center gap-1.5 bg-black/40 rounded-xl p-1 border border-white/10">
+                <input
+                  type="text"
+                  value={cmdInput}
+                  onChange={(e) => setCmdInput(e.target.value)}
+                  onKeyDown={(e) => e.key === 'Enter' && handleSendPrompt()}
+                  placeholder="e.g., 'Fly low between twin towers'..."
+                  className="flex-1 bg-transparent border-none outline-none px-2 text-xs text-white placeholder-slate-500 font-sans"
+                />
+                <button
+                  onClick={() => handleSendPrompt()}
+                  disabled={isAiSubmitting}
+                  className="bg-[#38bdf8] hover:bg-[#0284c7] text-black font-bold px-3 py-1.5 rounded-lg text-xs flex items-center gap-1 transition-colors cursor-pointer disabled:opacity-50"
+                >
+                  {isAiSubmitting ? (
+                    <span className="w-3.5 h-3.5 border-2 border-black border-t-transparent rounded-full animate-spin" />
+                  ) : (
+                    <>
+                      <span>EXEC</span>
+                      <span className="material-symbols-outlined text-[13px]">arrow_forward</span>
+                    </>
+                  )}
+                </button>
+              </div>
+
+              <div className="flex items-center gap-1.5 overflow-x-auto text-[9px] font-mono text-slate-400">
+                <button
+                  onClick={() => handleSendPrompt('Tighten canyon formation to 4.5m buffer')}
+                  className="px-2 py-0.5 rounded bg-white/5 hover:bg-white/10 hover:text-white transition-colors cursor-pointer whitespace-nowrap"
+                >
+                  ⚡ Tighten Canyon Buffer
+                </button>
+                <button
+                  onClick={() => handleSendPrompt('Low altitude scan around rotunda')}
+                  className="px-2 py-0.5 rounded bg-white/5 hover:bg-white/10 hover:text-white transition-colors cursor-pointer whitespace-nowrap"
+                >
+                  ⚡ Rotunda Orbit
+                </button>
+              </div>
+            </div>
+          </div>
+
+          {/* AI COPILOT PROPOSAL MODAL / DRAWER */}
+          {showCopilotDrawer && proposal && (
+            <div className="bg-[#12161f]/95 backdrop-blur-2xl border border-[#38bdf8]/40 rounded-2xl p-4 shadow-2xl flex flex-col gap-2.5 pointer-events-auto transition-all duration-300">
+              <div className="flex items-center justify-between border-b border-white/10 pb-2">
+                <div className="flex items-center gap-2">
+                  <span className="material-symbols-outlined text-[18px] text-[#38bdf8]">verified_user</span>
+                  <span className="font-mono text-xs font-bold text-white tracking-wider">
+                    MISSION PROPOSAL ({proposal.requestId})
+                  </span>
+                  <span className="px-2 py-0.5 rounded-full bg-[#38bdf8]/20 text-[#38bdf8] text-[9px] font-mono font-semibold">
+                    CONFIDENCE {(proposal.confidence * 100).toFixed(0)}%
+                  </span>
+                </div>
+                <button
+                  onClick={() => setShowCopilotDrawer(false)}
+                  className="text-slate-400 hover:text-white cursor-pointer"
+                >
+                  <span className="material-symbols-outlined text-[18px]">close</span>
+                </button>
+              </div>
+
+              <div className="text-xs text-slate-200">
+                {proposal.summary}
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-2 font-mono text-[10px] text-slate-400">
+                {proposal.auditChecks.map((check, i) => (
+                  <div key={i} className="flex items-center gap-1.5 bg-black/30 p-2 rounded-xl border border-white/5">
+                    <span className="material-symbols-outlined text-[13px] text-[#51dea3]">check_circle</span>
+                    <span className="truncate">{check}</span>
+                  </div>
+                ))}
+              </div>
+
+              <div className="flex justify-end gap-2 pt-1">
+                <button
+                  onClick={() => setShowCopilotDrawer(false)}
+                  className="px-3 py-1.5 rounded-xl border border-white/10 text-slate-300 hover:bg-white/5 text-xs font-mono cursor-pointer"
+                >
+                  DISCARD
+                </button>
+                <button
+                  onClick={() => {
+                    onExecuteProposal(proposal);
+                    setShowCopilotDrawer(false);
+                  }}
+                  className="px-4 py-1.5 rounded-xl bg-[#22c55e] hover:bg-[#16a34a] text-black font-bold font-mono text-xs flex items-center gap-1.5 shadow-[0_0_12px_rgba(34,197,94,0.6)] cursor-pointer"
+                >
+                  <span className="material-symbols-outlined text-[15px]">play_arrow</span>
+                  AUTHORIZE & DISPATCH
+                </button>
+              </div>
+            </div>
           )}
         </div>
-      )}
+      </div>
     </div>
   );
 };
