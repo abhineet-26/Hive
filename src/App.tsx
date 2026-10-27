@@ -51,6 +51,7 @@ export default function App() {
     showCoverage: true,
     showObstacleBounds: true,
     showProximitySpheres: true,
+    weather: 'clear',
     cameraMode: 'FREE_VIEW',
     selectedDroneId: null,
     viewportView: '3D WORLD',
@@ -303,6 +304,8 @@ export default function App() {
           {activeTab === 'environment' && (
             <EnvironmentView
               activeScenarioId={controls.activeScenarioId}
+              controls={controls}
+              onUpdateControls={handleUpdateControls}
               onSelectScenario={(id: ScenarioId) => {
                 simulationEngine.initScenario(id);
                 handleUpdateControls({ activeScenarioId: id });

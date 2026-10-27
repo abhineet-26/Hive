@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { ObstacleObject, Vec3D } from '../types/simulation';
+import { ObstacleObject, Vec3D, WeatherCondition } from '../types/simulation';
 
 // Procedural Canvas Texture for Terrain Surfaces across all scenarios
 function createProceduralTerrainTexture(type: string): THREE.CanvasTexture {
@@ -332,6 +332,188 @@ function createProceduralTerrainTexture(type: string): THREE.CanvasTexture {
   }
 }
 
+// Procedural PBR Roughness Map for Terrain & Roads
+function createProceduralTerrainRoughnessMap(type: string): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+
+  if (type === 'mountain' || type === 'VAL-B9') {
+    canvas.width = 512;
+    canvas.height = 512;
+    const ctx = canvas.getContext('2d')!;
+    ctx.fillStyle = '#b0b0b0';
+    ctx.fillRect(0, 0, 512, 512);
+    for (let i = 0; i < 9000; i++) {
+      const x = Math.random() * 512;
+      const y = Math.random() * 512;
+      const r = Math.floor(130 + Math.random() * 95);
+      ctx.fillStyle = `rgb(${r}, ${r}, ${r})`;
+      ctx.fillRect(x, y, 3, 3);
+    }
+    const texture = new THREE.CanvasTexture(canvas);
+    texture.wrapS = THREE.RepeatWrapping;
+    texture.wrapT = THREE.RepeatWrapping;
+    texture.repeat.set(12, 12);
+    return texture;
+
+  } else if (type === 'industrial' || type === 'IND-TF3') {
+    canvas.width = 512;
+    canvas.height = 512;
+    const ctx = canvas.getContext('2d')!;
+    ctx.fillStyle = '#949494';
+    ctx.fillRect(0, 0, 512, 512);
+    ctx.fillStyle = '#3a3a3a'; // slick machinery pad
+    ctx.fillRect(128, 128, 256, 256);
+    const texture = new THREE.CanvasTexture(canvas);
+    texture.wrapS = THREE.RepeatWrapping;
+    texture.wrapT = THREE.RepeatWrapping;
+    texture.repeat.set(6, 6);
+    return texture;
+
+  } else if (type === 'marine' || type === 'MAR-16') {
+    canvas.width = 512;
+    canvas.height = 512;
+    const ctx = canvas.getContext('2d')!;
+    ctx.fillStyle = '#181818'; // specular water surface
+    ctx.fillRect(0, 0, 512, 512);
+    const texture = new THREE.CanvasTexture(canvas);
+    texture.wrapS = THREE.RepeatWrapping;
+    texture.wrapT = THREE.RepeatWrapping;
+    texture.repeat.set(4, 4);
+    return texture;
+
+  } else {
+    // Realistic City Ground (GRID-07): Asphalt tire tracks, rougher sidewalks, granular park grass, mirror fountain
+    canvas.width = 1024;
+    canvas.height = 1024;
+    const ctx = canvas.getContext('2d')!;
+    ctx.fillStyle = '#828282';
+    ctx.fillRect(0, 0, 1024, 1024);
+
+    const toPx = (wc: number) => 512 + wc * (1024 / 1600);
+    const streetW = 36 * (1024 / 1600);
+    const sidewalkW = 8 * (1024 / 1600);
+    const avenues = [-330, -210, -70, 70, 210, 330];
+    const streets = [-330, -210, -70, 70, 210, 330];
+
+    // Sidewalks: textured concrete (#b2b2b2)
+    ctx.fillStyle = '#b2b2b2';
+    avenues.forEach((ax) => {
+      const px = toPx(ax);
+      ctx.fillRect(px - streetW / 2 - sidewalkW, 0, streetW + sidewalkW * 2, 1024);
+    });
+    streets.forEach((sz) => {
+      const pz = toPx(sz);
+      ctx.fillRect(0, pz - streetW / 2 - sidewalkW, 1024, streetW + sidewalkW * 2);
+    });
+
+    // Asphalt driving lanes: polished by vehicle tires (#444444 = lower roughness, high sheen)
+    ctx.fillStyle = '#444444';
+    avenues.forEach((ax) => {
+      const px = toPx(ax);
+      ctx.fillRect(px - streetW / 2, 0, streetW, 1024);
+    });
+    streets.forEach((sz) => {
+      const pz = toPx(sz);
+      ctx.fillRect(0, pz - streetW / 2, 1024, streetW);
+    });
+
+    // Crosswalk zebra stripes (#686868)
+    ctx.fillStyle = '#686868';
+    avenues.forEach((ax) => {
+      const px = toPx(ax);
+      streets.forEach((sz) => {
+        const pz = toPx(sz);
+        const dist = streetW / 2 + sidewalkW / 2;
+        ctx.fillRect(px - streetW / 2 + 2, pz - dist - 2, streetW - 4, 4);
+        ctx.fillRect(px - streetW / 2 + 2, pz + dist - 2, streetW - 4, 4);
+      });
+    });
+
+    // Central Park turf: highly diffuse organic roughness (#e2e2e2)
+    const parkMinX = toPx(18);
+    const parkMaxX = toPx(122);
+    const parkMinZ = toPx(18);
+    const parkMaxZ = toPx(122);
+    ctx.fillStyle = '#e2e2e2';
+    ctx.fillRect(parkMinX, parkMinZ, parkMaxX - parkMinX, parkMaxZ - parkMinZ);
+
+    // Central fountain pool: mirror specular water (#080808 = ultra smooth)
+    const parkCenterX = (parkMinX + parkMaxX) / 2;
+    const parkCenterZ = (parkMinZ + parkMaxZ) / 2;
+    ctx.fillStyle = '#080808';
+    ctx.beginPath();
+    ctx.arc(parkCenterX, parkCenterZ, 12, 0, Math.PI * 2);
+    ctx.fill();
+
+    const texture = new THREE.CanvasTexture(canvas);
+    texture.wrapS = THREE.RepeatWrapping;
+    texture.wrapT = THREE.RepeatWrapping;
+    texture.repeat.set(1, 1);
+    return texture;
+  }
+}
+
+// Procedural PBR Bump Map for Terrain & Roads
+function createProceduralTerrainBumpMap(type: string): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 512;
+  canvas.height = 512;
+  const ctx = canvas.getContext('2d')!;
+
+  ctx.fillStyle = '#808080';
+  ctx.fillRect(0, 0, 512, 512);
+
+  if (type === 'mountain' || type === 'VAL-B9') {
+    for (let i = 0; i < 5000; i++) {
+      const x = Math.random() * 512;
+      const y = Math.random() * 512;
+      const v = Math.floor(70 + Math.random() * 120);
+      ctx.fillStyle = `rgb(${v}, ${v}, ${v})`;
+      ctx.fillRect(x, y, 4, 3);
+    }
+    const texture = new THREE.CanvasTexture(canvas);
+    texture.wrapS = THREE.RepeatWrapping;
+    texture.wrapT = THREE.RepeatWrapping;
+    texture.repeat.set(12, 12);
+    return texture;
+
+  } else {
+    // Asphalt micro-aggregate grit
+    for (let i = 0; i < 7000; i++) {
+      const x = Math.random() * 512;
+      const y = Math.random() * 512;
+      const v = Math.floor(95 + Math.random() * 60);
+      ctx.fillStyle = `rgb(${v}, ${v}, ${v})`;
+      ctx.fillRect(x, y, 2, 2);
+    }
+
+    const toPx = (wc: number) => 256 + wc * (512 / 1600);
+    const streetW = 36 * (512 / 1600);
+    const sidewalkW = 8 * (512 / 1600);
+    const avenues = [-330, -210, -70, 70, 210, 330];
+    const streets = [-330, -210, -70, 70, 210, 330];
+
+    // Raised concrete curb edges (#b5b5b5)
+    ctx.fillStyle = '#b5b5b5';
+    avenues.forEach((ax) => {
+      const px = toPx(ax);
+      ctx.fillRect(px - streetW / 2 - sidewalkW, 0, 2, 512);
+      ctx.fillRect(px + streetW / 2 + sidewalkW - 2, 0, 2, 512);
+    });
+    streets.forEach((sz) => {
+      const pz = toPx(sz);
+      ctx.fillRect(0, pz - streetW / 2 - sidewalkW, 512, 2);
+      ctx.fillRect(0, pz + streetW / 2 + sidewalkW - 2, 512, 2);
+    });
+
+    const texture = new THREE.CanvasTexture(canvas);
+    texture.wrapS = THREE.RepeatWrapping;
+    texture.wrapT = THREE.RepeatWrapping;
+    texture.repeat.set(1, 1);
+    return texture;
+  }
+}
+
 // Procedural Architectural Facade Texture with illuminated window grids
 function createBuildingFacadeTexture(style = 'standard'): THREE.CanvasTexture {
   const canvas = document.createElement('canvas');
@@ -391,6 +573,80 @@ function createBuildingFacadeTexture(style = 'standard'): THREE.CanvasTexture {
   return texture;
 }
 
+// Procedural PBR Roughness Map for Building Facades (Specularity on glass vs matte frames)
+function createBuildingRoughnessMap(style = 'standard'): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 512;
+  canvas.height = 512;
+  const ctx = canvas.getContext('2d')!;
+
+  // Structural concrete/aluminum frame: high roughness (#c8c8c8 -> ~0.78 roughness)
+  ctx.fillStyle = style === 'deco' ? '#dadada' : '#c8c8c8';
+  ctx.fillRect(0, 0, 512, 512);
+
+  const cols = 16;
+  const rows = 16;
+  const padX = style === 'deco' ? 6 : 4;
+  const padY = style === 'deco' ? 7 : 6;
+  const cellW = 512 / cols;
+  const cellH = 512 / rows;
+
+  // Window panes: smooth reflective glass (#1c1c1c -> ~0.11 roughness)
+  ctx.fillStyle = '#1c1c1c';
+  for (let r = 0; r < rows; r++) {
+    for (let c = 0; c < cols; c++) {
+      const rx = c * cellW + padX;
+      const ry = r * cellH + padY;
+      const rw = cellW - padX * 2;
+      const rh = cellH - padY * 2;
+      ctx.fillRect(rx, ry, rw, rh);
+    }
+  }
+
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.wrapS = THREE.RepeatWrapping;
+  texture.wrapT = THREE.RepeatWrapping;
+  texture.repeat.set(2, 4);
+  return texture;
+}
+
+// Procedural PBR Bump Map for Building Facades (Inset window embrasures and architectural relief)
+function createBuildingBumpMap(style = 'standard'): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 512;
+  canvas.height = 512;
+  const ctx = canvas.getContext('2d')!;
+
+  // Frame columns & horizontal floor cornices raised: #b8b8b8
+  ctx.fillStyle = '#b8b8b8';
+  ctx.fillRect(0, 0, 512, 512);
+
+  const cols = 16;
+  const rows = 16;
+  const padX = style === 'deco' ? 6 : 4;
+  const padY = style === 'deco' ? 7 : 6;
+  const cellW = 512 / cols;
+  const cellH = 512 / rows;
+
+  // Window panes recessed: #444444 (depth indentation)
+  ctx.fillStyle = '#444444';
+  for (let r = 0; r < rows; r++) {
+    for (let c = 0; c < cols; c++) {
+      const rx = c * cellW + padX;
+      const ry = r * cellH + padY;
+      const rw = cellW - padX * 2;
+      const rh = cellH - padY * 2;
+      ctx.fillRect(rx, ry, rw, rh);
+    }
+  }
+
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.wrapS = THREE.RepeatWrapping;
+  texture.wrapT = THREE.RepeatWrapping;
+  texture.repeat.set(2, 4);
+  return texture;
+}
+
 export function getTerrainElevation(x: number, z: number, terrainType: string): number {
   if (
     terrainType === 'tactical' ||
@@ -419,6 +675,7 @@ export function getTerrainElevation(x: number, z: number, terrainType: string): 
 export interface Environment3DSystem {
   group: THREE.Group;
   terrainMesh: THREE.Mesh;
+  terrainMat: THREE.MeshStandardMaterial;
   obstacleMeshes: THREE.Group;
   linksMesh: THREE.LineSegments;
   trailsGroup: THREE.Group;
@@ -453,8 +710,12 @@ export function createEnvironmentSystem(scenarioId: string, initialObstacles: Ob
 
   applyHeightmap(terrainGeo, scenarioId);
 
+  // Full PBR Terrain Material with albedo, roughness, and bump maps
   const terrainMat = new THREE.MeshStandardMaterial({
     map: createProceduralTerrainTexture(scenarioId),
+    roughnessMap: createProceduralTerrainRoughnessMap(scenarioId),
+    bumpMap: createProceduralTerrainBumpMap(scenarioId),
+    bumpScale: 0.12,
     roughness: 0.85,
     metalness: 0.15,
   });
@@ -480,13 +741,22 @@ export function createEnvironmentSystem(scenarioId: string, initialObstacles: Ob
       propsGroup.remove(propsGroup.children[0]);
     }
 
-    // High-fidelity PBR Materials for Architecture & Nature
+    // High-fidelity PBR Textures for Architecture
     const facadeTex = createBuildingFacadeTexture('standard');
+    const facadeRoughness = createBuildingRoughnessMap('standard');
+    const facadeBump = createBuildingBumpMap('standard');
+
+    const decoRoughness = createBuildingRoughnessMap('deco');
+    const decoBump = createBuildingBumpMap('deco');
+
     const buildingMat = new THREE.MeshStandardMaterial({
       map: facadeTex,
+      roughnessMap: facadeRoughness,
+      bumpMap: facadeBump,
+      bumpScale: 0.12,
       color: 0xffffff,
       metalness: 0.85,
-      roughness: 0.25,
+      roughness: 0.35,
     });
 
     const glassTowerMat = new THREE.MeshStandardMaterial({
@@ -494,24 +764,34 @@ export function createEnvironmentSystem(scenarioId: string, initialObstacles: Ob
       metalness: 0.95,
       roughness: 0.08,
       map: facadeTex,
+      roughnessMap: facadeRoughness,
+      bumpMap: facadeBump,
+      bumpScale: 0.06,
     });
 
     const decoPodiumMat = new THREE.MeshStandardMaterial({
       color: 0x222a35,
       metalness: 0.5,
       roughness: 0.7,
+      bumpMap: decoBump,
+      bumpScale: 0.15,
     });
 
     const decoStoneMat = new THREE.MeshStandardMaterial({
       color: 0xcdd6e0,
       metalness: 0.18,
       roughness: 0.45,
+      roughnessMap: decoRoughness,
+      bumpMap: decoBump,
+      bumpScale: 0.15,
     });
 
     const roofMat = new THREE.MeshStandardMaterial({
       color: 0x16202c,
       metalness: 0.7,
       roughness: 0.6,
+      bumpMap: facadeBump,
+      bumpScale: 0.08,
     });
 
     const industrialMat = new THREE.MeshStandardMaterial({
@@ -1216,6 +1496,7 @@ export function createEnvironmentSystem(scenarioId: string, initialObstacles: Ob
   return {
     group,
     terrainMesh,
+    terrainMat,
     obstacleMeshes,
     linksMesh,
     trailsGroup,
@@ -1302,8 +1583,254 @@ export function createEnvironmentSystem(scenarioId: string, initialObstacles: Ob
       group.userData.scenarioId = scId;
       applyHeightmap(terrainGeo, scId);
       terrainMat.map = createProceduralTerrainTexture(scId);
+      terrainMat.roughnessMap = createProceduralTerrainRoughnessMap(scId);
+      terrainMat.bumpMap = createProceduralTerrainBumpMap(scId);
       terrainMat.needsUpdate = true;
       buildObstaclesAndProps(scId, newObstacles);
+    }
+  };
+}
+
+export interface WeatherSystem3D {
+  group: THREE.Group;
+  rainPoints: THREE.Points;
+  groundMist: THREE.Mesh;
+  update(
+    dt: number,
+    weather: WeatherCondition,
+    cameraPos: THREE.Vector3,
+    scene: THREE.Scene,
+    sunLight?: THREE.DirectionalLight,
+    ambientLight?: THREE.HemisphereLight,
+    terrainMat?: THREE.MeshStandardMaterial
+  ): void;
+}
+
+export function createWeatherSystem(): WeatherSystem3D {
+  const group = new THREE.Group();
+  group.name = 'weather_system';
+
+  // 1. Rain Droplet Particle Texture (Vertical streak with soft gradient)
+  const rainCanvas = document.createElement('canvas');
+  rainCanvas.width = 16;
+  rainCanvas.height = 64;
+  const rCtx = rainCanvas.getContext('2d')!;
+  const rGrad = rCtx.createLinearGradient(8, 0, 8, 64);
+  rGrad.addColorStop(0, 'rgba(160, 215, 255, 0.0)');
+  rGrad.addColorStop(0.35, 'rgba(180, 230, 255, 0.35)');
+  rGrad.addColorStop(0.85, 'rgba(235, 248, 255, 0.9)');
+  rGrad.addColorStop(1, 'rgba(255, 255, 255, 0.98)');
+  rCtx.fillStyle = rGrad;
+  rCtx.fillRect(6, 0, 4, 64);
+
+  const rainTex = new THREE.CanvasTexture(rainCanvas);
+
+  // 2. Rain Particles Geometry (4,000 falling drops centered around camera)
+  const RAIN_COUNT = 4000;
+  const rainPositions = new Float32Array(RAIN_COUNT * 3);
+  const rainVelocities = new Float32Array(RAIN_COUNT);
+
+  for (let i = 0; i < RAIN_COUNT; i++) {
+    rainPositions[i * 3 + 0] = (Math.random() - 0.5) * 360;
+    rainPositions[i * 3 + 1] = Math.random() * 140;
+    rainPositions[i * 3 + 2] = (Math.random() - 0.5) * 360;
+    rainVelocities[i] = 75 + Math.random() * 35; // 75 to 110 m/s
+  }
+
+  const rainGeo = new THREE.BufferGeometry();
+  rainGeo.setAttribute('position', new THREE.BufferAttribute(rainPositions, 3));
+
+  const rainMat = new THREE.PointsMaterial({
+    map: rainTex,
+    size: 2.8,
+    transparent: true,
+    opacity: 0.78,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+    color: 0xcde8ff,
+  });
+
+  const rainPoints = new THREE.Points(rainGeo, rainMat);
+  rainPoints.visible = false;
+  group.add(rainPoints);
+
+  // 3. Ground Mist Mesh for Foggy Mode
+  const mistCanvas = document.createElement('canvas');
+  mistCanvas.width = 256;
+  mistCanvas.height = 256;
+  const mCtx = mistCanvas.getContext('2d')!;
+  const mGrad = mCtx.createRadialGradient(128, 128, 10, 128, 128, 128);
+  mGrad.addColorStop(0, 'rgba(195, 215, 235, 0.55)');
+  mGrad.addColorStop(0.4, 'rgba(175, 195, 215, 0.35)');
+  mGrad.addColorStop(0.8, 'rgba(150, 175, 200, 0.12)');
+  mGrad.addColorStop(1, 'rgba(140, 165, 190, 0.0)');
+  mCtx.fillStyle = mGrad;
+  mCtx.fillRect(0, 0, 256, 256);
+
+  const mistTex = new THREE.CanvasTexture(mistCanvas);
+  mistTex.wrapS = THREE.RepeatWrapping;
+  mistTex.wrapT = THREE.RepeatWrapping;
+
+  const mistGeo = new THREE.PlaneGeometry(1200, 1200);
+  mistGeo.rotateX(-Math.PI / 2);
+  const mistMat = new THREE.MeshBasicMaterial({
+    map: mistTex,
+    transparent: true,
+    opacity: 0.0,
+    depthWrite: false,
+    blending: THREE.NormalBlending,
+  });
+  const groundMist = new THREE.Mesh(mistGeo, mistMat);
+  groundMist.position.y = 12;
+  group.add(groundMist);
+
+  // Smooth atmospheric state tracking (Guarantees zero blanking or jarring shifts)
+  let currentFogDensity = 0.0018;
+  const currentFogColor = new THREE.Color(0x0e141c);
+  const currentSkyColor = new THREE.Color(0x0e141c);
+  let currentSunIntensity = 2.2;
+  let currentAmbientIntensity = 0.85;
+  let currentWetnessRoughness = 0.85;
+
+  let lightningTimer = 0;
+  let lightningFlashActive = false;
+  let lightningDuration = 0;
+
+  return {
+    group,
+    rainPoints,
+    groundMist,
+    update(dt, weather, cameraPos, scene, sunLight, ambientLight, terrainMat) {
+      const lerpSpeed = Math.min(1.0, dt * 2.8);
+
+      // Target atmospheric parameters per weather condition
+      let targetFogDensity = 0.0016;
+      let targetFogHex = 0x0c131d;
+      let targetSkyHex = 0x0a0f16;
+      let targetSun = 2.2;
+      let targetAmbient = 0.85;
+      let targetRoughness = 0.85; // dry terrain
+      let targetMistOpacity = 0.0;
+
+      if (weather === 'rainy') {
+        targetFogDensity = 0.0042;
+        targetFogHex = 0x090e17;
+        targetSkyHex = 0x070b12;
+        targetSun = 0.85;
+        targetAmbient = 0.55;
+        targetRoughness = 0.22; // slick wet asphalt puddle reflections!
+        targetMistOpacity = 0.15;
+      } else if (weather === 'foggy') {
+        targetFogDensity = 0.0085;
+        targetFogHex = 0x1a2330;
+        targetSkyHex = 0x161e2b;
+        targetSun = 1.05;
+        targetAmbient = 1.05;
+        targetRoughness = 0.70;
+        targetMistOpacity = 0.48;
+      }
+
+      // Smooth Fog Density & Color Lerp
+      currentFogDensity = THREE.MathUtils.lerp(currentFogDensity, targetFogDensity, lerpSpeed);
+      if (scene.fog && scene.fog instanceof THREE.FogExp2) {
+        scene.fog.density = currentFogDensity;
+        currentFogColor.lerp(new THREE.Color(targetFogHex), lerpSpeed);
+        scene.fog.color.copy(currentFogColor);
+      }
+
+      // Smooth Sky Color Lerp
+      currentSkyColor.lerp(new THREE.Color(targetSkyHex), lerpSpeed);
+      if (scene.background && scene.background instanceof THREE.Color) {
+        scene.background.copy(currentSkyColor);
+      } else {
+        scene.background = currentSkyColor.clone();
+      }
+
+      // Smooth Lighting Lerp
+      currentSunIntensity = THREE.MathUtils.lerp(currentSunIntensity, targetSun, lerpSpeed);
+      currentAmbientIntensity = THREE.MathUtils.lerp(currentAmbientIntensity, targetAmbient, lerpSpeed);
+
+      // Distant lightning flash in rainy mode
+      if (weather === 'rainy') {
+        lightningTimer += dt;
+        if (!lightningFlashActive && lightningTimer > 9.0 + Math.random() * 8.0) {
+          lightningFlashActive = true;
+          lightningDuration = 0.09;
+          lightningTimer = 0;
+        }
+
+        if (lightningFlashActive) {
+          lightningDuration -= dt;
+          if (lightningDuration <= 0) {
+            lightningFlashActive = false;
+          }
+        }
+      } else {
+        lightningFlashActive = false;
+      }
+
+      if (sunLight) {
+        sunLight.intensity = lightningFlashActive ? 4.2 : currentSunIntensity;
+        if (lightningFlashActive) {
+          sunLight.color.setHex(0xe0f2fe);
+        } else {
+          sunLight.color.setHex(weather === 'rainy' ? 0x93c5fd : 0xfffaed);
+        }
+      }
+
+      if (ambientLight) {
+        ambientLight.intensity = currentAmbientIntensity;
+      }
+
+      // Smooth Ground Wetness (Roughness & Metalness adjustment)
+      if (terrainMat) {
+        currentWetnessRoughness = THREE.MathUtils.lerp(currentWetnessRoughness, targetRoughness, lerpSpeed);
+        terrainMat.roughness = currentWetnessRoughness;
+        terrainMat.metalness = weather === 'rainy' ? 0.35 : 0.15;
+      }
+
+      // Ground Mist Mesh
+      const curMistOp = mistMat.opacity;
+      mistMat.opacity = THREE.MathUtils.lerp(curMistOp, targetMistOpacity, lerpSpeed);
+      groundMist.visible = mistMat.opacity > 0.01;
+      groundMist.position.x = cameraPos.x;
+      groundMist.position.z = cameraPos.z;
+
+      // Rain Particles Simulation
+      if (weather === 'rainy') {
+        rainPoints.visible = true;
+        const posAttr = rainGeo.attributes.position as THREE.BufferAttribute;
+        const arr = posAttr.array as Float32Array;
+
+        const windDriftX = -6.0 * dt;
+        const windDriftZ = 2.5 * dt;
+        const spanH = 340;
+        const halfSpan = spanH / 2;
+
+        for (let i = 0; i < RAIN_COUNT; i++) {
+          let px = arr[i * 3 + 0] + windDriftX;
+          let py = arr[i * 3 + 1] - rainVelocities[i] * dt;
+          let pz = arr[i * 3 + 2] + windDriftZ;
+
+          // Recycle drop to top if hitting ground or out of view bounds
+          const dx = px - cameraPos.x;
+          const dz = pz - cameraPos.z;
+
+          if (py < 0 || Math.abs(dx) > halfSpan || Math.abs(dz) > halfSpan) {
+            px = cameraPos.x + (Math.random() - 0.5) * spanH;
+            py = 115 + Math.random() * 25;
+            pz = cameraPos.z + (Math.random() - 0.5) * spanH;
+          }
+
+          arr[i * 3 + 0] = px;
+          arr[i * 3 + 1] = py;
+          arr[i * 3 + 2] = pz;
+        }
+
+        posAttr.needsUpdate = true;
+      } else {
+        rainPoints.visible = false;
+      }
     }
   };
 }

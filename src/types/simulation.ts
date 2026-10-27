@@ -17,6 +17,8 @@ export type CameraMode =
   | 'ISOMETRIC'
   | 'CHASE_CAM';
 
+export type WeatherCondition = 'clear' | 'rainy' | 'foggy';
+
 export interface Vec3D {
   x: number;
   y: number;
@@ -149,6 +151,7 @@ export interface SimulationControlState {
   showCoverage: boolean;
   showObstacleBounds: boolean;
   showProximitySpheres: boolean;
+  weather: WeatherCondition;
   cameraMode: CameraMode;
   selectedDroneId: number | null;
   viewportView: '3D WORLD' | 'SPLIT' | 'TACTICAL';

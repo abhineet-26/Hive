@@ -1,31 +1,44 @@
 import React, { useState } from 'react';
 import { SCENARIO_CATALOG } from '../../simulation/scenarios';
 import { simulationEngine } from '../../simulation/engine';
-import { ScenarioId } from '../../types/simulation';
+import { ScenarioId, SimulationControlState, WeatherCondition } from '../../types/simulation';
 
 interface EnvironmentViewProps {
   activeScenarioId: ScenarioId;
   onSelectScenario: (id: ScenarioId) => void;
+  controls?: SimulationControlState;
+  onUpdateControls?: (updates: Partial<SimulationControlState>) => void;
 }
 
 export const EnvironmentView: React.FC<EnvironmentViewProps> = ({
   activeScenarioId,
   onSelectScenario,
+  controls,
+  onUpdateControls,
 }) => {
   const current = SCENARIO_CATALOG[activeScenarioId] || SCENARIO_CATALOG['GRID-07'];
+
+  const currentWeather: WeatherCondition = controls?.weather || 'clear';
 
   const [windSpeed, setWindSpeed] = useState(current.windSpeed);
   const [windBearing, setWindBearing] = useState(current.windBearing);
   const [gustTurbulence, setGustTurbulence] = useState(3.8);
   const [solarLux, setSolarLux] = useState(current.ambientLux);
-  const [fogMode, setFogMode] = useState<'CLEAR' | 'SMOKE' | 'DENSE'>('SMOKE');
-  const [precipitation, setPrecipitation] = useState<'DRY' | 'LIGHT' | 'DOWNPOUR'>('LIGHT');
   const [thermalConvection, setThermalConvection] = useState(true);
   const [deploySuccess, setDeploySuccess] = useState(false);
 
+  const handleSelectWeather = (w: WeatherCondition) => {
+    onUpdateControls?.({ weather: w });
+  };
+
   const handleDeployToEngine = () => {
     simulationEngine.initScenario(activeScenarioId);
-    simulationEngine.addEvent('INFO', 'SIM-CORE', 'HOST-DAEMON', `Environment parameters deployed: Wind ${windSpeed} m/s @ ${windBearing}°, ${fogMode} fog, ${precipitation} precipitation.`);
+    simulationEngine.addEvent(
+      'INFO',
+      'SIM-CORE',
+      'HOST-DAEMON',
+      `Environment parameters deployed: Wind ${windSpeed} m/s @ ${windBearing}°, Weather condition ${currentWeather.toUpperCase()}.`
+    );
     setDeploySuccess(true);
     setTimeout(() => setDeploySuccess(false), 2000);
   };
@@ -220,65 +233,109 @@ export const EnvironmentView: React.FC<EnvironmentViewProps> = ({
             </div>
           </div>
 
-          {/* Ephemeris, Particulate & Optical Constraints */}
-          <div className="p-3 bg-[#151F2D] rounded border border-[#2A384A] flex flex-col gap-2">
+          {/* Dynamic Weather System Layer (Clear, Rainy, Foggy) */}
+          <div className="p-3 bg-[#151F2D] rounded border border-[#2A384A] flex flex-col gap-2.5">
             <div className="flex items-center justify-between pb-1 border-b border-[#2A384A]">
               <span className="font-mono text-[11px] font-bold text-[#EAF1F8] flex items-center gap-1.5">
-                <span className="material-symbols-outlined text-[16px] text-[#F5B84B]">wb_sunny</span>
-                Ephemeris, Particulate & Optical Constraints
+                <span className="material-symbols-outlined text-[16px] text-[#38bdf8]">cloud_sync</span>
+                Dynamic 3D Weather System Layer (PBR & Atmospheric Effects)
               </span>
-              <span className="font-mono text-[9px] text-[#9BAABD]">RAYLEIGH MULTISCATTER</span>
+              <span className="font-mono text-[9px] text-[#51dea3] font-bold">REAL-TIME SHADER ENGINE</span>
             </div>
 
+            {/* Weather Selector Buttons */}
             <div className="grid grid-cols-3 gap-2">
-              <div className="p-2 bg-[#101925] rounded border border-[#2A384A] flex flex-col gap-1">
-                <span className="font-mono text-[9px] text-[#9BAABD]">SOLAR TIME & LUX</span>
-                <span className="font-mono text-[12px] text-[#F5B84B] font-bold">
-                  14:26 UTC · {solarLux.toLocaleString()} LUX
+              {[
+                {
+                  id: 'clear' as const,
+                  label: 'CLEAR SKY',
+                  icon: 'wb_sunny',
+                  desc: 'Crisp night skyline, dry asphalt, 12km visibility',
+                  color: '#f59e0b',
+                },
+                {
+                  id: 'rainy' as const,
+                  label: 'RAIN & WET',
+                  icon: 'rainy',
+                  desc: 'Downpour streaks, slick puddle PBR reflections, lightning',
+                  color: '#38bdf8',
+                },
+                {
+                  id: 'foggy' as const,
+                  label: 'FOGGY HAZE',
+                  icon: 'cloud',
+                  desc: 'Volumetric ground mist, diffuse haze, low visibility',
+                  color: '#94a3b8',
+                },
+              ].map((w) => {
+                const isSelected = currentWeather === w.id;
+                return (
+                  <button
+                    key={w.id}
+                    onClick={() => handleSelectWeather(w.id)}
+                    className={`p-2.5 rounded border text-left flex flex-col gap-1 transition-all cursor-pointer ${
+                      isSelected
+                        ? 'bg-[#182638] border-[#38bdf8] shadow-[0_0_12px_rgba(56,189,248,0.25)]'
+                        : 'bg-[#101925] border-[#2A384A] hover:border-white/20'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between">
+                      <span className="font-mono text-[11px] font-bold flex items-center gap-1 text-white">
+                        <span className="material-symbols-outlined text-[14px]" style={{ color: w.color }}>
+                          {w.icon}
+                        </span>
+                        {w.label}
+                      </span>
+                      {isSelected && (
+                        <span className="w-2 h-2 rounded-full bg-[#51dea3] animate-pulse"></span>
+                      )}
+                    </div>
+                    <span className="font-mono text-[8.5px] text-[#9BAABD] leading-snug">
+                      {w.desc}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* Dynamic Atmospheric Physics Telemetry Grid */}
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-1 border-t border-white/[0.06] font-mono">
+              <div className="p-2 rounded bg-[#0d131d] border border-white/[0.06] flex flex-col">
+                <span className="text-[8.5px] text-[#64748b] uppercase">OPTICAL VISIBILITY</span>
+                <span className="text-[12px] font-bold text-[#e2e8f0]">
+                  {currentWeather === 'clear' ? '12.0 km' : currentWeather === 'rainy' ? '1.8 km' : '450 m'}
                 </span>
-                <input
-                  type="range"
-                  min="20000"
-                  max="120000"
-                  step="5000"
-                  value={solarLux}
-                  onChange={(e) => setSolarLux(parseInt(e.target.value))}
-                  className="accent-[#F5B84B] bg-[#151F2D] h-1 rounded cursor-pointer mt-1"
-                />
+                <span className="text-[8px] text-[#38bdf8]">
+                  {currentWeather === 'foggy' ? 'CAT III IFR' : 'VFR UNRESTRICTED'}
+                </span>
               </div>
 
-              <div className="p-2 bg-[#101925] rounded border border-[#2A384A] flex flex-col gap-1">
-                <span className="font-mono text-[9px] text-[#9BAABD]">ATMOSPHERIC FOG</span>
-                <div className="grid grid-cols-3 gap-1 mt-1">
-                  {(['CLEAR', 'SMOKE', 'DENSE'] as const).map((m) => (
-                    <button
-                      key={m}
-                      onClick={() => setFogMode(m)}
-                      className={`py-1 rounded font-mono text-[9px] font-semibold ${
-                        fogMode === m ? 'bg-[#45b9f4] text-[#00344b]' : 'bg-[#151F2D] text-[#9BAABD]'
-                      }`}
-                    >
-                      {m}
-                    </button>
-                  ))}
-                </div>
+              <div className="p-2 rounded bg-[#0d131d] border border-white/[0.06] flex flex-col">
+                <span className="text-[8.5px] text-[#64748b] uppercase">SURFACE WETNESS</span>
+                <span className="text-[12px] font-bold text-[#e2e8f0]">
+                  {currentWeather === 'rainy' ? '100% SLICK' : currentWeather === 'foggy' ? '45% DAMP' : '0% DRY'}
+                </span>
+                <span className="text-[8px] text-[#f59e0b]">
+                  {currentWeather === 'rainy' ? 'ROUGHNESS 0.22' : 'ROUGHNESS 0.85'}
+                </span>
               </div>
 
-              <div className="p-2 bg-[#101925] rounded border border-[#2A384A] flex flex-col gap-1">
-                <span className="font-mono text-[9px] text-[#9BAABD]">PRECIPITATION / DRAG</span>
-                <div className="grid grid-cols-3 gap-1 mt-1">
-                  {(['DRY', 'LIGHT', 'DOWNPOUR'] as const).map((p) => (
-                    <button
-                      key={p}
-                      onClick={() => setPrecipitation(p)}
-                      className={`py-1 rounded font-mono text-[9px] font-semibold ${
-                        precipitation === p ? 'bg-[#51dea3] text-[#003824]' : 'bg-[#151F2D] text-[#9BAABD]'
-                      }`}
-                    >
-                      {p}
-                    </button>
-                  ))}
-                </div>
+              <div className="p-2 rounded bg-[#0d131d] border border-white/[0.06] flex flex-col">
+                <span className="text-[8.5px] text-[#64748b] uppercase">PRECIPITATION RATE</span>
+                <span className="text-[12px] font-bold text-[#e2e8f0]">
+                  {currentWeather === 'rainy' ? '24.8 mm/h' : currentWeather === 'foggy' ? '0.4 mm/h' : '0.0 mm/h'}
+                </span>
+                <span className="text-[8px] text-[#51dea3]">
+                  {currentWeather === 'rainy' ? 'ACTIVE PARTICLES' : 'NO DROPLETS'}
+                </span>
+              </div>
+
+              <div className="p-2 rounded bg-[#0d131d] border border-white/[0.06] flex flex-col">
+                <span className="text-[8.5px] text-[#64748b] uppercase">RELATIVE HUMIDITY</span>
+                <span className="text-[12px] font-bold text-[#e2e8f0]">
+                  {currentWeather === 'rainy' ? '98 %' : currentWeather === 'foggy' ? '95 %' : '42 %'}
+                </span>
+                <span className="text-[8px] text-[#a855f7]">DEW POINT 14°C</span>
               </div>
             </div>
           </div>

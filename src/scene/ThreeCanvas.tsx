@@ -2,8 +2,8 @@ import React, { useEffect, useRef, useState, useCallback } from 'react';
 import * as THREE from 'three';
 import { simulationEngine } from '../simulation/engine';
 import { createProceduralDrone, Drone3DComposite } from './DroneModel';
-import { createEnvironmentSystem, Environment3DSystem, getTerrainElevation } from './EnvironmentScene';
-import { CameraMode, SimulationControlState } from '../types/simulation';
+import { createEnvironmentSystem, Environment3DSystem, getTerrainElevation, createWeatherSystem, WeatherSystem3D } from './EnvironmentScene';
+import { CameraMode, SimulationControlState, WeatherCondition } from '../types/simulation';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 
@@ -32,6 +32,9 @@ export const ThreeCanvas: React.FC<ThreeCanvasProps> = ({
   const cameraRef = useRef<THREE.PerspectiveCamera | null>(null);
   const drones3DMap = useRef<Map<number, Drone3DComposite>>(new Map());
   const envSystemRef = useRef<Environment3DSystem | null>(null);
+  const weatherSystemRef = useRef<WeatherSystem3D | null>(null);
+  const sunLightRef = useRef<THREE.DirectionalLight | null>(null);
+  const ambientLightRef = useRef<THREE.HemisphereLight | null>(null);
 
   // OrbitControls reference for Free View mode
   const orbitControlsRef = useRef<OrbitControls | null>(null);
@@ -246,6 +249,7 @@ export const ThreeCanvas: React.FC<ThreeCanvasProps> = ({
 
     // 4. Studio PBR Lighting Rig
     const ambientLight = new THREE.HemisphereLight(0x8ad2ff, 0x151f2d, 0.85);
+    ambientLightRef.current = ambientLight;
     scene.add(ambientLight);
 
     const sunLight = new THREE.DirectionalLight(0xfffaed, 2.2);
@@ -261,6 +265,7 @@ export const ThreeCanvas: React.FC<ThreeCanvasProps> = ({
     sunLight.shadow.camera.top = d;
     sunLight.shadow.camera.bottom = -d;
     sunLight.shadow.bias = -0.0005;
+    sunLightRef.current = sunLight;
     scene.add(sunLight);
 
     const fillLight = new THREE.DirectionalLight(0x45b9f4, 0.7);
@@ -271,6 +276,11 @@ export const ThreeCanvas: React.FC<ThreeCanvasProps> = ({
     const envSystem = createEnvironmentSystem(simulationEngine.activeScenarioId, simulationEngine.obstacles);
     envSystemRef.current = envSystem;
     scene.add(envSystem.group);
+
+    // 5b. Build Dynamic Weather Layer (Rain streaks, ground mist, wetness reflections)
+    const weatherSys = createWeatherSystem();
+    weatherSystemRef.current = weatherSys;
+    scene.add(weatherSys.group);
 
     // 6. Build Drones Group
     const dronesGroup = new THREE.Group();
@@ -400,24 +410,21 @@ export const ThreeCanvas: React.FC<ThreeCanvasProps> = ({
         envSystem.rebuildEnvironment(simulationEngine.activeScenarioId, simulationEngine.obstacles);
         envSystem.group.userData.scenarioId = simulationEngine.activeScenarioId;
 
-        // Dynamic atmospheric lighting & fog per terrain
-        const scId = simulationEngine.activeScenarioId;
-        if (scId === 'VAL-B9') {
-          scene.background = new THREE.Color(0x0e171b);
-          scene.fog = new THREE.FogExp2(0x0e171b, 0.0016);
-        } else if (scId === 'MAR-16') {
-          scene.background = new THREE.Color(0x091624);
-          scene.fog = new THREE.FogExp2(0x091624, 0.0014);
-        } else if (scId === 'IND-TF3') {
-          scene.background = new THREE.Color(0x13171d);
-          scene.fog = new THREE.FogExp2(0x13171d, 0.0022);
-        } else {
-          scene.background = new THREE.Color(0x0e141c);
-          scene.fog = new THREE.FogExp2(0x0e141c, 0.0018);
-        }
       }
 
       const currentControls = controlsRef.current;
+      const activeWeather = currentControls.weather || 'clear';
+
+      // Dynamic Weather Layer Update (Rain particle physics, ground mist, wetness reflections, atmospheric lerp)
+      weatherSystemRef.current?.update(
+        dt,
+        activeWeather,
+        camera.position,
+        scene,
+        sunLightRef.current || undefined,
+        ambientLightRef.current || undefined,
+        envSystemRef.current?.terrainMat
+      );
       const selectedId = currentControls.selectedDroneId;
       const leaderId = simulationEngine.currentLeaderId;
       const avoidBuffer = currentControls.avoidBuffer || 4.8;
@@ -689,6 +696,37 @@ export const ThreeCanvas: React.FC<ThreeCanvasProps> = ({
             </button>
           </div>
         )}
+
+        {/* Dynamic Weather System Quick-Toggle Dock */}
+        <div className="flex items-center ml-2 bg-[#121620]/90 backdrop-blur-md rounded border border-white/[0.08] p-0.5 shadow-md font-mono text-[10px]">
+          <span className="text-[#64748b] px-1.5 font-bold uppercase text-[9px] hidden sm:inline">
+            WEATHER:
+          </span>
+          {(['clear', 'rainy', 'foggy'] as const).map((w) => {
+            const isSelected = (controls.weather || 'clear') === w;
+            const icon = w === 'clear' ? 'wb_sunny' : w === 'rainy' ? 'rainy' : 'cloud';
+            const label = w === 'clear' ? 'CLEAR' : w === 'rainy' ? 'RAIN' : 'FOG';
+            return (
+              <button
+                key={w}
+                onClick={() => onUpdateControls?.({ weather: w })}
+                className={`flex items-center gap-1 px-2 py-0.5 rounded transition-all cursor-pointer font-bold ${
+                  isSelected
+                    ? w === 'clear'
+                      ? 'bg-[#f59e0b] text-white shadow-[0_0_8px_rgba(245,158,11,0.4)]'
+                      : w === 'rainy'
+                      ? 'bg-[#38bdf8] text-white shadow-[0_0_8px_rgba(56,189,248,0.4)]'
+                      : 'bg-[#94a3b8] text-[#0f172a] shadow-[0_0_8px_rgba(148,163,184,0.4)]'
+                    : 'text-[#94a3b8] hover:text-white hover:bg-white/5'
+                }`}
+                title={`Toggle ${label} weather condition`}
+              >
+                <span className="material-symbols-outlined text-[12px]">{icon}</span>
+                <span>{label}</span>
+              </button>
+            );
+          })}
+        </div>
       </div>
     </div>
   );
