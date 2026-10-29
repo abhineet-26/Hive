@@ -62,30 +62,8 @@ export const Header: React.FC<HeaderProps> = ({
 
           <div className="h-5 w-px bg-white/10 hidden sm:block"></div>
 
-          {/* Mission Tag */}
-          <div className="hidden md:flex items-center gap-2 bg-[#121620]/80 px-2.5 py-1 rounded-md border border-white/[0.08]">
-            <span className="font-mono text-[9.5px] text-[#94a3b8] font-bold">MISSION:</span>
-            <span className="font-mono text-[10.5px] text-[#ff7849] font-semibold truncate max-w-[150px]">
-              {activeScenarioName}
-            </span>
-          </div>
-
-          {/* Aircraft Airborne Count - Clickable to open controls & deploy */}
-          <button
-            onClick={() => setIsControlsDrawerOpen((prev) => !prev)}
-            className="hidden lg:flex items-center gap-1.5 bg-[#121620]/80 hover:bg-[#1a2233] px-2.5 py-1 rounded-md border border-white/[0.08] hover:border-[#22c55e]/50 cursor-pointer transition-all"
-            title="Click to configure and deploy swarm fleet size"
-          >
-            <span className="w-2 h-2 rounded-full bg-[#22c55e] animate-pulse"></span>
-            <span className="font-mono text-[9.5px] text-[#94a3b8] font-bold">AIRCRAFT:</span>
-            <span className="font-mono text-[10.5px] text-[#f1f5f9] font-bold">
-              {metrics.activeCount} <span className="text-[#64748b]">/ {metrics.totalCount}</span>
-            </span>
-            <span className="material-symbols-outlined text-[13px] text-[#22c55e] ml-0.5">instant_mix</span>
-          </button>
-
           {/* Autopilot Status */}
-          <div className="hidden xl:flex items-center gap-1.5 bg-[#22c55e]/10 px-2 py-1 rounded-md border border-[#22c55e]/30">
+          <div className="hidden sm:flex items-center gap-1.5 bg-[#22c55e]/10 px-2 py-1 rounded-md border border-[#22c55e]/30">
             <span className="material-symbols-outlined text-[13px] text-[#22c55e]">navigation</span>
             <span className="font-mono text-[9px] text-[#22c55e] font-bold tracking-wider">
               AUTOPILOT: {controls.isRunning ? 'ACTIVE' : 'STANDBY'}
@@ -133,38 +111,6 @@ export const Header: React.FC<HeaderProps> = ({
               expand_more
             </span>
           </button>
-
-          {/* Quick Weather Switcher Pill (Clear / Rain / Fog) */}
-          <div className="hidden lg:flex items-center bg-[#121620]/90 rounded-lg p-0.5 border border-white/[0.08] shadow-inner font-mono text-[10px]">
-            <span className="text-[#64748b] px-2 font-bold uppercase text-[9px] flex items-center gap-1">
-              <span className="material-symbols-outlined text-[13px] text-[#38bdf8]">partly_cloudy_day</span>
-              ENV:
-            </span>
-            {(['clear', 'rainy', 'foggy'] as const).map((w) => {
-              const isCurrent = (controls.weather || 'clear') === w;
-              const icon = w === 'clear' ? 'wb_sunny' : w === 'rainy' ? 'rainy' : 'cloud';
-              const label = w === 'clear' ? 'CLEAR' : w === 'rainy' ? 'RAIN' : 'FOG';
-              return (
-                <button
-                  key={w}
-                  onClick={() => onUpdateControls?.({ weather: w })}
-                  className={`px-2 py-0.8 rounded font-semibold tracking-wider transition-all cursor-pointer flex items-center gap-1 ${
-                    isCurrent
-                      ? w === 'clear'
-                        ? 'bg-[#f59e0b] text-white shadow-[0_0_10px_rgba(245,158,11,0.35)]'
-                        : w === 'rainy'
-                        ? 'bg-[#38bdf8] text-white shadow-[0_0_10px_rgba(56,189,248,0.35)]'
-                        : 'bg-[#94a3b8] text-[#0f172a] shadow-[0_0_10px_rgba(148,163,184,0.35)]'
-                      : 'text-[#94a3b8] hover:text-white'
-                  }`}
-                  title={`Switch environment weather condition to ${label}`}
-                >
-                  <span className="material-symbols-outlined text-[12px]">{icon}</span>
-                  <span>{label}</span>
-                </button>
-              );
-            })}
-          </div>
         </div>
 
         {/* Right Header Status Bar (matching Image 2 & 3: Clock, Link, Bandwidth, Settings) */}
@@ -184,21 +130,7 @@ export const Header: React.FC<HeaderProps> = ({
             </span>
           </div>
 
-          {/* UTC Clock */}
-          <div className="hidden sm:flex flex-col text-right font-mono leading-none">
-            <span className="text-[11px] text-[#f1f5f9] font-bold tracking-wider">
-              {simTimeFormatted || '14:04:01'}
-            </span>
-            <span className="text-[8.5px] text-[#64748b] tracking-widest mt-0.5">UTC TIME</span>
-          </div>
 
-          <div className="h-5 w-px bg-white/10 hidden sm:block"></div>
-
-          {/* Telemetry Stream Bandwidth */}
-          <div className="hidden md:flex items-center gap-1.5 bg-[#121620]/80 px-2 py-1 rounded-md border border-white/[0.08] font-mono text-[10px]">
-            <span className="material-symbols-outlined text-[13px] text-[#38bdf8]">sensors</span>
-            <span className="text-[#38bdf8] font-bold">2.3 Gbps</span>
-          </div>
 
           {/* Settings Button */}
           <button
@@ -430,6 +362,39 @@ export const Header: React.FC<HeaderProps> = ({
                 <span>BUFFER:</span>
                 <span className="text-[#ff7849] font-bold">{controls.avoidBuffer || 4.8}m</span>
               </div>
+            </div>
+          </div>
+
+          {/* Group 6: Mission Corridor Virtual World */}
+          <div className="flex flex-col gap-1.5">
+            <span className="text-[9px] text-[#94a3b8] font-bold tracking-widest uppercase flex items-center gap-1">
+              <span className="material-symbols-outlined text-[12px] text-[#ff7849]">explore</span>
+              VIRTUAL WORLD CORRIDOR
+            </span>
+            <div className="flex items-center gap-1 bg-[#141824] p-1 rounded-lg border border-white/[0.08]">
+              {[
+                { id: 'GRID-07', label: 'CITY', desc: 'Midtown Canyons' },
+                { id: 'VAL-B9', label: 'MOUNTAIN', desc: 'Valley Ridge' },
+                { id: 'IND-TF3', label: 'INDUSTRIAL', desc: 'Tank Farm' },
+                { id: 'MAR-16', label: 'OFFSHORE', desc: 'Wind Farm' },
+                { id: 'BENCH-01', label: 'BASE', desc: 'Tactical Base' },
+              ].map((s) => {
+                const isCurrent = controls.activeScenarioId === s.id;
+                return (
+                  <button
+                    key={s.id}
+                    onClick={() => onUpdateControls?.({ activeScenarioId: s.id as any })}
+                    className={`px-2.5 py-1 rounded text-[10px] font-bold transition-all cursor-pointer flex items-center gap-1 ${
+                      isCurrent
+                        ? 'bg-[#ff7849] text-white shadow-sm font-extrabold'
+                        : 'text-[#94a3b8] hover:text-white hover:bg-white/5'
+                    }`}
+                    title={`Switch virtual 3D world to ${s.desc}`}
+                  >
+                    <span>{s.label}</span>
+                  </button>
+                );
+              })}
             </div>
           </div>
         </div>

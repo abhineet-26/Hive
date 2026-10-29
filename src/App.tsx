@@ -8,6 +8,7 @@ import { Header } from './components/Header';
 import { Sidebar, NavTabId } from './components/Sidebar';
 import { ThreeCanvas } from './scene/ThreeCanvas';
 import { OverviewView } from './components/views/OverviewView';
+import { Tactical2DMapView } from './components/views/Tactical2DMapView';
 import { SwarmView } from './components/views/SwarmView';
 import { ScenariosView } from './components/views/ScenariosView';
 import { EnvironmentView } from './components/views/EnvironmentView';
@@ -77,6 +78,12 @@ export default function App() {
       setDrones([...simulationEngine.drones]);
       setActiveFaults([...simulationEngine.activeFaults]);
       setEvents([...simulationEngine.events]);
+      setControls((prev) => {
+        if (prev.activeScenarioId !== simulationEngine.activeScenarioId) {
+          return { ...prev, activeScenarioId: simulationEngine.activeScenarioId as ScenarioId };
+        }
+        return prev;
+      });
     });
 
     const interval = setInterval(() => {
@@ -100,6 +107,9 @@ export default function App() {
       }
       if (updates.topology !== undefined) {
         simulationEngine.setFormationTopology(updates.topology);
+      }
+      if (updates.activeScenarioId !== undefined) {
+        simulationEngine.initScenario(updates.activeScenarioId);
       }
       return next;
     });
@@ -212,7 +222,7 @@ export default function App() {
           {/* TAB: OVERVIEW */}
           {activeTab === 'overview' && (
             <div className="relative w-full h-full overflow-hidden flex">
-              {/* Three.js 3D Viewport */}
+              {/* Three.js 3D Viewport (Active in 3D WORLD or SPLIT modes) */}
               <div
                 className={`relative h-full transition-all duration-300 ${
                   controls.viewportView === 'SPLIT'
@@ -231,27 +241,33 @@ export default function App() {
                 />
               </div>
 
-              {/* Overview Cockpit Overlays / Split Panel */}
-              <div
-                className={`h-full ${
-                  controls.viewportView === '3D WORLD'
-                    ? 'absolute inset-0 pointer-events-none overflow-hidden'
-                    : controls.viewportView === 'SPLIT'
-                    ? 'w-1/2 bg-[#0B131E] overflow-y-auto'
-                    : 'w-full bg-[#0B131E] overflow-y-auto'
-                }`}
-              >
-                <div className={controls.viewportView === '3D WORLD' ? 'pointer-events-none h-full' : 'h-full'}>
-                  <OverviewView
-                    metrics={metrics}
+              {/* Tactical 2D Radar Map Viewport (Active in TACTICAL or SPLIT modes) */}
+              {(controls.viewportView === 'TACTICAL' || controls.viewportView === 'SPLIT') && (
+                <div
+                  className={`relative h-full transition-all duration-300 ${
+                    controls.viewportView === 'SPLIT' ? 'w-1/2' : 'w-full'
+                  }`}
+                >
+                  <Tactical2DMapView
                     controls={controls}
                     selectedDrone={selectedDrone}
-                    onUpdateControls={handleUpdateControls}
                     onSelectDrone={handleSelectDrone}
-                    onExecuteProposal={handleExecuteProposal}
-                    onSpawnDrones={handleSpawnSwarm}
+                    onUpdateControls={handleUpdateControls}
                   />
                 </div>
+              )}
+
+              {/* Overview Cockpit Overlays (Floats over both 3D & 2D views) */}
+              <div className="absolute inset-0 pointer-events-none overflow-hidden z-20">
+                <OverviewView
+                  metrics={metrics}
+                  controls={controls}
+                  selectedDrone={selectedDrone}
+                  onUpdateControls={handleUpdateControls}
+                  onSelectDrone={handleSelectDrone}
+                  onExecuteProposal={handleExecuteProposal}
+                  onSpawnDrones={handleSpawnSwarm}
+                />
               </div>
             </div>
           )}

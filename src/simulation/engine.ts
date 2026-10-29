@@ -23,6 +23,13 @@ export class HiveSimulationEngine {
   public activeScenarioId: string = 'GRID-07';
   public topology: FormationTopology = 'Hexagonal Lattice';
   public targetDroneCount: number = 64;
+  public cameraTelemetry: {
+    pos: { x: number; y: number; z: number };
+    target: { x: number; y: number; z: number };
+  } = {
+    pos: { x: 220, y: 260, z: 320 },
+    target: { x: 0, y: 45, z: 0 },
+  };
 
   // Coverage grid: 40x40 = 1600 cells
   public coverageGrid: Uint8Array = new Uint8Array(1600);
@@ -68,15 +75,22 @@ export class HiveSimulationEngine {
     this.activeScenarioId = scenarioId;
     this.obstacles = generateScenarioObstacles(scenarioId);
     
-    // Elevate and sanitize drone altitudes to match new terrain elevation
+    // Smoothly adapt drone altitudes to match new terrain profile
     for (const d of this.drones) {
-      const minAltitude = scenarioId === 'VAL-B9' ? 45.0 : (scenarioId === 'GRID-07' ? 22.0 : 25.0);
-      d.position.y = Math.max(d.position.y, minAltitude);
+      if (scenarioId === 'GRID-07') {
+        // Low canyon corridor altitude: 20m - 28m between skyscrapers
+        d.position.y = 20.0 + ((d.id * 3) % 8);
+      } else if (scenarioId === 'VAL-B9') {
+        // Alpine mountain clearing altitude: 55m - 75m
+        d.position.y = Math.max(55.0, d.position.y);
+      } else {
+        d.position.y = 24.0 + ((d.id * 2) % 6);
+      }
       d.altitude = d.position.y;
       d.velocity.y = 0;
     }
 
-    this.addEvent('INFO', 'SIM-CORE', 'HOST-DAEMON', `Scenario archetype loaded: ${scenarioId} with ${this.obstacles.length} collision hulls.`);
+    this.addEvent('INFO', 'SIM-CORE', 'HOST-DAEMON', `Mission corridor loaded: ${scenarioId} with ${this.obstacles.length} collision hulls.`);
     this.notify();
   }
 

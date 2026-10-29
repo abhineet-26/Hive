@@ -88,7 +88,10 @@ export function generateScenarioObstacles(scenarioId: string): ObstacleObject[] 
 
   if (scenarioId === 'GRID-07') {
     // Realistic Urban City Layout with Defined Street Corridors and Architecture
-    // Blocks sit within street grid: Avenues at X = ±280, ±140, 0; Streets at Z = ±280, ±140, 0
+    // Blocks sit strictly between street corridors:
+    // Avenues (X): [-380, -200, -50, 130, 310, 470]
+    // Streets (Z): [-390, -220, -60, 110, 270, 420]
+    // All buildings have 25m-45m setback from all surrounding roadways and crossroads.
     const cityBuildings: Array<{
       id: string;
       name: string;
@@ -101,37 +104,38 @@ export function generateScenarioObstacles(scenarioId: string): ObstacleObject[] 
       radius?: number;
       style: string;
     }> = [
-      // Core Inner Ring Buildings (surrounding Central Park at X: 15..125, Z: 15..125)
-      { id: 'BLD-GLS-01', name: 'Apex Glass Tower', type: 'box', x: -70, z: 70, w: 54, h: 120, d: 54, style: 'glass_skyscraper' },
-      { id: 'BLD-DEC-01', name: 'Metropolitan Art-Deco', type: 'box', x: 70, z: -70, w: 52, h: 96, d: 52, style: 'stepped_deco' },
-      { id: 'BLD-HLP-01', name: 'Civic Center & Helipad', type: 'box', x: -70, z: -70, w: 54, h: 46, d: 54, style: 'helipad_commercial' },
+      // Core Inner Ring Blocks (surrounding Central Park at X: -25..105, Z: -35..85)
+      { id: 'BLD-GLS-01', name: 'Apex Glass Tower', type: 'box', x: -125, z: 25, w: 58, h: 130, d: 70, style: 'glass_skyscraper' },
+      { id: 'BLD-DEC-01', name: 'Metropolitan Art-Deco Spire', type: 'box', x: 40, z: 190, w: 56, h: 114, d: 68, style: 'stepped_deco' },
+      { id: 'BLD-HLP-01', name: 'Civic Center & Helipad', type: 'box', x: -125, z: -140, w: 70, h: 48, d: 58, style: 'helipad_commercial' },
+      { id: 'BLD-GLS-03', name: 'Nexus Telecom Tower', type: 'box', x: 40, z: -140, w: 52, h: 122, d: 66, style: 'glass_skyscraper' },
 
-      // East Corporate District
-      { id: 'BLD-BEV-01', name: 'Prism Financial Tower', type: 'box', x: 210, z: 70, w: 50, h: 84, d: 50, style: 'beveled_tower' },
-      { id: 'BLD-TWN-01', name: 'Solaris Skybridge North', type: 'box', x: 210, z: -92, w: 34, h: 88, d: 34, style: 'twin_tower_north' },
-      { id: 'BLD-TWN-02', name: 'Solaris Skybridge South', type: 'box', x: 210, z: -48, w: 34, h: 88, d: 34, style: 'twin_tower_south' },
+      // East Corporate District Blocks
+      { id: 'BLD-BEV-01', name: 'Prism Financial Tower', type: 'box', x: 220, z: 190, w: 66, h: 92, d: 58, style: 'beveled_tower' },
+      { id: 'BLD-TWN-01', name: 'Solaris Skybridge North', type: 'box', x: 220, z: 5, w: 38, h: 96, d: 38, style: 'twin_tower_north' },
+      { id: 'BLD-TWN-02', name: 'Solaris Skybridge South', type: 'box', x: 220, z: 49, w: 38, h: 96, d: 38, style: 'twin_tower_south' },
+      { id: 'BLD-DEC-02', name: 'Vanguard Headquarters', type: 'box', x: 220, z: -140, w: 68, h: 86, d: 54, style: 'stepped_deco' },
 
-      // West District
-      { id: 'BLD-ROT-01', name: 'Grand Horizon Rotunda', type: 'cylinder', x: -210, z: 70, w: 50, h: 78, d: 50, radius: 25, style: 'cylindrical_rotunda' },
-      { id: 'BLD-DEC-02', name: 'Vanguard Headquarters', type: 'box', x: -210, z: -70, w: 52, h: 88, d: 52, style: 'stepped_deco' },
+      // West District Blocks
+      { id: 'BLD-ROT-01', name: 'Grand Horizon Rotunda', type: 'cylinder', x: -290, z: 25, w: 56, h: 82, d: 56, radius: 28, style: 'cylindrical_rotunda' },
+      { id: 'BLD-GLS-02', name: 'Cyberdyne Tech Plaza', type: 'box', x: -290, z: 190, w: 64, h: 112, d: 54, style: 'glass_skyscraper' },
+      { id: 'BLD-ROT-02', name: 'Emperor Grand Hotel', type: 'cylinder', x: -290, z: -140, w: 52, h: 74, d: 52, radius: 26, style: 'cylindrical_rotunda' },
 
-      // North Avenue Skyscraper Corridor (Z = 210)
-      { id: 'BLD-GLS-02', name: 'Cyberdyne Plaza', type: 'box', x: -210, z: 210, w: 52, h: 105, d: 52, style: 'glass_skyscraper' },
-      { id: 'BLD-HLP-02', name: 'St. Jude Medical Wing', type: 'box', x: -70, z: 210, w: 54, h: 52, d: 54, style: 'helipad_commercial' },
-      { id: 'BLD-DEC-03', name: 'Northgate Spire', type: 'box', x: 70, z: 210, w: 48, h: 92, d: 48, style: 'stepped_deco' },
-      { id: 'BLD-BEV-02', name: 'Vertex Corporate Center', type: 'box', x: 210, z: 210, w: 50, h: 76, d: 50, style: 'beveled_tower' },
+      // North Avenue District Blocks
+      { id: 'BLD-HLP-02', name: 'St. Jude Medical Wing & Trauma Center', type: 'box', x: -125, z: 190, w: 68, h: 52, d: 62, style: 'helipad_commercial' },
+      { id: 'BLD-DEC-03', name: 'Northgate Spire', type: 'box', x: -125, z: 345, w: 52, h: 106, d: 60, style: 'stepped_deco' },
+      { id: 'BLD-MID-03', name: 'North Pier Highrise', type: 'box', x: 40, z: 345, w: 60, h: 68, d: 56, style: 'glass_skyscraper' },
 
-      // South Avenue District (Z = -210)
-      { id: 'BLD-ROT-02', name: 'Emperor Hotel Tower', type: 'cylinder', x: -210, z: -210, w: 46, h: 70, d: 46, radius: 23, style: 'cylindrical_rotunda' },
-      { id: 'BLD-GLS-03', name: 'Nexus Telecom Tower', type: 'box', x: -70, z: -210, w: 50, h: 110, d: 50, style: 'glass_skyscraper' },
-      { id: 'BLD-HLP-03', name: 'Federal Maritime Office', type: 'box', x: 70, z: -210, w: 56, h: 44, d: 56, style: 'helipad_commercial' },
-      { id: 'BLD-DEC-04', name: 'Southgate Landmark', type: 'box', x: 210, z: -210, w: 48, h: 82, d: 48, style: 'stepped_deco' },
+      // East Perimeter Blocks
+      { id: 'BLD-MID-02', name: 'Eastside Innovation Hub', type: 'box', x: 390, z: 25, w: 62, h: 48, d: 52, style: 'beveled_tower' },
+      { id: 'BLD-BEV-02', name: 'Vertex Media Tower', type: 'box', x: 390, z: 190, w: 58, h: 84, d: 62, style: 'beveled_tower' },
+      { id: 'BLD-DEC-04', name: 'Southgate Landmark', type: 'box', x: 390, z: -140, w: 58, h: 88, d: 58, style: 'stepped_deco' },
+      { id: 'BLD-MID-05', name: 'East Port Logistics', type: 'box', x: 390, z: -305, w: 64, h: 36, d: 50, style: 'helipad_commercial' },
 
-      // Outer Perimeter Supporting Blocks
-      { id: 'BLD-MID-01', name: 'Westfield Commerce', type: 'box', x: -330, z: 70, w: 42, h: 38, d: 42, style: 'helipad_commercial' },
-      { id: 'BLD-MID-02', name: 'Eastside Innovation Hub', type: 'box', x: 330, z: 70, w: 42, h: 42, d: 42, style: 'beveled_tower' },
-      { id: 'BLD-MID-03', name: 'North Pier Highrise', type: 'box', x: 70, z: 330, w: 44, h: 62, d: 44, style: 'glass_skyscraper' },
-      { id: 'BLD-MID-04', name: 'South Rail Logistics', type: 'box', x: -70, z: -330, w: 46, h: 36, d: 46, style: 'helipad_commercial' }
+      // South Rail & Perimeter Blocks
+      { id: 'BLD-MID-04', name: 'South Rail Central Hub', type: 'box', x: -125, z: -305, w: 72, h: 40, d: 52, style: 'helipad_commercial' },
+      { id: 'BLD-HLP-03', name: 'Federal Maritime Administration', type: 'box', x: 40, z: -305, w: 68, h: 46, d: 54, style: 'helipad_commercial' },
+      { id: 'BLD-MID-01', name: 'Westfield Commerce Center', type: 'box', x: -290, z: -305, w: 62, h: 42, d: 52, style: 'helipad_commercial' }
     ];
 
     cityBuildings.forEach((b) => {
@@ -148,47 +152,151 @@ export function generateScenarioObstacles(scenarioId: string): ObstacleObject[] 
       });
     });
   } else if (scenarioId === 'IND-TF3') {
-    // Industrial storage tanks and towers
-    let idx = 1;
-    for (let r = 0; r < 5; r++) {
-      for (let c = 0; c < 6; c++) {
-        const cx = (c - 2.5) * 90;
-        const cz = (r - 2) * 110;
-        const radius = 22 + (idx % 8);
-        const height = 35 + (idx % 25);
-        obstacles.push({
-          id: `TNK-IND-${String(idx).padStart(2, '0')}`,
-          name: `Chemical Tank #${idx}`,
-          type: 'cylinder',
-          position: { x: cx, y: height / 2, z: cz },
-          size: { x: radius * 2, y: height, z: radius * 2 },
-          radius,
-          repulsionBuffer: 15.0,
-          hazardColor: '#f5b84b'
-        });
-        idx++;
-      }
-    }
+    // Petrochemical Refinery & Industrial Logistics Complex
+    const industrialUnits: Array<{
+      id: string;
+      name: string;
+      type: 'box' | 'cylinder' | 'tower';
+      x: number;
+      z: number;
+      w: number;
+      h: number;
+      d: number;
+      radius?: number;
+      style: string;
+      color: string;
+    }> = [
+      // Flare Stacks (Tall illuminated gas emission towers)
+      { id: 'IND-FLARE-01', name: 'High-Pressure Flare Stack Alpha', type: 'tower', x: -240, z: 220, w: 10, h: 88, d: 10, radius: 5, style: 'flare_stack', color: '#f59e0b' },
+      { id: 'IND-FLARE-02', name: 'Auxiliary Steam Flare Bravo', type: 'tower', x: 260, z: 240, w: 10, h: 76, d: 10, radius: 5, style: 'flare_stack', color: '#f59e0b' },
+
+      // Distillation Fractionating Columns (Tall vertical refinery towers with catwalks)
+      { id: 'IND-COL-01', name: 'Crude Vacuum Distillation Column', type: 'cylinder', x: -80, z: 120, w: 18, h: 82, d: 18, radius: 9, style: 'distillation_col', color: '#60a5fa' },
+      { id: 'IND-COL-02', name: 'Fluid Catalytic Cracker Unit', type: 'cylinder', x: -140, z: 80, w: 22, h: 72, d: 22, radius: 11, style: 'distillation_col', color: '#60a5fa' },
+      { id: 'IND-COL-03', name: 'Hydrotreater Fractionator', type: 'cylinder', x: 120, z: 110, w: 16, h: 68, d: 16, radius: 8, style: 'distillation_col', color: '#60a5fa' },
+
+      // Hortonspheres (Spherical pressurized gas storage)
+      { id: 'IND-SPH-01', name: 'Pressurized Butane Hortonsphere 1', type: 'cylinder', x: -220, z: -80, w: 32, h: 36, d: 32, radius: 16, style: 'hortonsphere', color: '#93c5fd' },
+      { id: 'IND-SPH-02', name: 'Pressurized Butane Hortonsphere 2', type: 'cylinder', x: -220, z: -160, w: 32, h: 36, d: 32, radius: 16, style: 'hortonsphere', color: '#93c5fd' },
+      { id: 'IND-SPH-03', name: 'Liquid Propane Storage Sphere 3', type: 'cylinder', x: -140, z: -120, w: 28, h: 32, d: 28, radius: 14, style: 'hortonsphere', color: '#93c5fd' },
+
+      // Heavy Crude Storage Tanks with Containment Dikes
+      { id: 'IND-TNK-01', name: 'Crude Oil Bulk Tank A1', type: 'cylinder', x: 60, z: -90, w: 56, h: 32, d: 56, radius: 28, style: 'storage_tank', color: '#f5b84b' },
+      { id: 'IND-TNK-02', name: 'Crude Oil Bulk Tank A2', type: 'cylinder', x: 160, z: -90, w: 56, h: 32, d: 56, radius: 28, style: 'storage_tank', color: '#f5b84b' },
+      { id: 'IND-TNK-03', name: 'Refined Diesel Storage B1', type: 'cylinder', x: 60, z: -190, w: 48, h: 28, d: 48, radius: 24, style: 'storage_tank', color: '#f5b84b' },
+      { id: 'IND-TNK-04', name: 'Refined Kerosene Storage B2', type: 'cylinder', x: 160, z: -190, w: 48, h: 28, d: 48, radius: 24, style: 'storage_tank', color: '#f5b84b' },
+      { id: 'IND-TNK-05', name: 'Jet Fuel Storage C1', type: 'cylinder', x: 260, z: -140, w: 50, h: 30, d: 50, radius: 25, style: 'storage_tank', color: '#f5b84b' },
+
+      // Central Processing & Compressor Facility
+      { id: 'IND-BLD-01', name: 'Central Compressor Station', type: 'box', x: 0, z: 20, w: 68, h: 24, d: 46, style: 'compressor_bld', color: '#38bdf8' },
+      { id: 'IND-BLD-02', name: 'Substation & Electrical Switchyard', type: 'box', x: -60, z: -20, w: 42, h: 16, d: 38, style: 'substation', color: '#64748b' }
+    ];
+
+    industrialUnits.forEach((u) => {
+      obstacles.push({
+        id: u.id,
+        name: u.name,
+        type: u.type,
+        position: { x: u.x, y: u.h / 2, z: u.z },
+        size: { x: u.w, y: u.h, z: u.d },
+        radius: u.radius,
+        repulsionBuffer: 16.0,
+        hazardColor: u.color,
+        style: u.style
+      });
+    });
+
   } else if (scenarioId === 'MAR-16') {
-    // 16 wind turbines
-    let idx = 1;
-    for (let r = 0; r < 4; r++) {
-      for (let c = 0; c < 4; c++) {
-        const cx = (c - 1.5) * 220;
-        const cz = (r - 1.5) * 220;
-        obstacles.push({
-          id: `TRB-MAR-${String(idx).padStart(2, '0')}`,
-          name: `Wind Turbine #${idx}`,
-          type: 'tower',
-          position: { x: cx, y: 65, z: cz },
-          size: { x: 12, y: 130, z: 12 },
-          radius: 12,
-          repulsionBuffer: 25.0,
-          hazardColor: '#51dea3'
-        });
-        idx++;
-      }
-    }
+    // Offshore Marine Energy & Deepwater Drilling Platform Complex
+    const marineUnits: Array<{
+      id: string;
+      name: string;
+      type: 'box' | 'cylinder' | 'tower';
+      x: number;
+      z: number;
+      w: number;
+      h: number;
+      d: number;
+      radius?: number;
+      style: string;
+      color: string;
+    }> = [
+      // Central Semi-Submersible Oil Drilling Platform with Helipad & Flare Boom
+      { id: 'OFFSHORE-RIG-ALPHA', name: 'Oceanic Horizon Production Platform', type: 'box', x: 0, z: 0, w: 74, h: 68, d: 74, style: 'oil_rig_platform', color: '#f59e0b' },
+
+      // Support Tender & Supply Vessel
+      { id: 'VESSEL-AEGIS', name: 'Platform Support Vessel "Aegis Sea"', type: 'box', x: 130, z: -60, w: 22, h: 18, d: 82, style: 'support_vessel', color: '#38bdf8' },
+
+      // Offshore Wind Energy Array
+      { id: 'TURB-01', name: 'Offshore Wind Turbine Alpha 1', type: 'tower', x: -280, z: -220, w: 14, h: 125, d: 14, radius: 14, style: 'wind_turbine', color: '#51dea3' },
+      { id: 'TURB-02', name: 'Offshore Wind Turbine Alpha 2', type: 'tower', x: -280, z: 80, w: 14, h: 125, d: 14, radius: 14, style: 'wind_turbine', color: '#51dea3' },
+      { id: 'TURB-03', name: 'Offshore Wind Turbine Alpha 3', type: 'tower', x: -160, z: 260, w: 14, h: 125, d: 14, radius: 14, style: 'wind_turbine', color: '#51dea3' },
+      { id: 'TURB-04', name: 'Offshore Wind Turbine Bravo 1', type: 'tower', x: 260, z: 180, w: 14, h: 125, d: 14, radius: 14, style: 'wind_turbine', color: '#51dea3' },
+      { id: 'TURB-05', name: 'Offshore Wind Turbine Bravo 2', type: 'tower', x: 280, z: -160, w: 14, h: 125, d: 14, radius: 14, style: 'wind_turbine', color: '#51dea3' },
+
+      // Navigational Channel Buoys with Warning Beacons
+      { id: 'BUOY-PORT-01', name: 'Navigational Channel Buoy (Port)', type: 'cylinder', x: -70, z: -180, w: 8, h: 12, d: 8, radius: 4, style: 'channel_buoy_port', color: '#ef4444' },
+      { id: 'BUOY-STBD-01', name: 'Navigational Channel Buoy (Stbd)', type: 'cylinder', x: 70, z: -180, w: 8, h: 12, d: 8, radius: 4, style: 'channel_buoy_stbd', color: '#22c55e' },
+      { id: 'BUOY-PORT-02', name: 'Outer Shoal Warning Beacon', type: 'cylinder', x: 210, z: 20, w: 8, h: 14, d: 8, radius: 4, style: 'channel_buoy_port', color: '#ef4444' }
+    ];
+
+    marineUnits.forEach((u) => {
+      obstacles.push({
+        id: u.id,
+        name: u.name,
+        type: u.type,
+        position: { x: u.x, y: u.h / 2, z: u.z },
+        size: { x: u.w, y: u.h, z: u.d },
+        radius: u.radius,
+        repulsionBuffer: 20.0,
+        hazardColor: u.color,
+        style: u.style
+      });
+    });
+
+  } else if (scenarioId === 'BENCH-01') {
+    // Tactical Military Airbase & Autonomous Drone Proving Ground
+    const baseUnits: Array<{
+      id: string;
+      name: string;
+      type: 'box' | 'cylinder' | 'tower';
+      x: number;
+      z: number;
+      w: number;
+      h: number;
+      d: number;
+      radius?: number;
+      style: string;
+      color: string;
+    }> = [
+      // Air Traffic Control (ATC) Observation Tower
+      { id: 'BASE-ATC', name: 'Airbase Control & Telemetry Tower', type: 'tower', x: -160, z: 40, w: 16, h: 54, d: 16, radius: 8, style: 'atc_tower', color: '#38bdf8' },
+
+      // Hardened Aircraft Shelter Hangars
+      { id: 'HANGAR-01', name: 'Hardened Drone Hangar Alpha', type: 'box', x: -160, z: -80, w: 48, h: 20, d: 66, style: 'hardened_hangar', color: '#64748b' },
+      { id: 'HANGAR-02', name: 'Hardened Drone Hangar Bravo', type: 'box', x: -160, z: -180, w: 48, h: 20, d: 66, style: 'hardened_hangar', color: '#64748b' },
+
+      // Satellite Communications & Radar Radome Station
+      { id: 'RADOME-01', name: 'Tactical SATCOM Radar Radome', type: 'cylinder', x: 150, z: 110, w: 26, h: 28, d: 26, radius: 13, style: 'radar_radome', color: '#51dea3' },
+
+      // Drone Swarm Launch & Maintenance Bay
+      { id: 'MAINT-BAY', name: 'Avionics Calibration Complex', type: 'box', x: 150, z: -80, w: 52, h: 18, d: 42, style: 'compressor_bld', color: '#38bdf8' }
+    ];
+
+    baseUnits.forEach((u) => {
+      obstacles.push({
+        id: u.id,
+        name: u.name,
+        type: u.type,
+        position: { x: u.x, y: u.h / 2, z: u.z },
+        size: { x: u.w, y: u.h, z: u.d },
+        radius: u.radius,
+        repulsionBuffer: 16.0,
+        hazardColor: u.color,
+        style: u.style
+      });
+    });
+
   } else if (scenarioId === 'VAL-B9') {
     // Mountain ridges and rocky towers
     const peaks = [
