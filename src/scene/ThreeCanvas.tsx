@@ -7,6 +7,89 @@ import { CameraMode, SimulationControlState, WeatherCondition } from '../types/s
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 
+type RenderQualityMode = 'AUTO' | 'ECO' | 'HIGH';
+type EffectiveQualityTier = 'ECO' | 'BALANCED' | 'HIGH';
+
+interface HardwareInfo {
+  isSoftwareGl: boolean;
+  gpuRenderer: string;
+  isLowEndCpu: boolean;
+  isLowEndMemory: boolean;
+  forceLowFromQuery: boolean;
+  isAutoLowEnd: boolean;
+}
+
+function detectHardwareInfo(): HardwareInfo {
+  let isSoftwareGl = false;
+  let gpuRenderer = 'Unknown';
+
+  if (typeof document !== 'undefined') {
+    let probeCanvas: HTMLCanvasElement | null = null;
+    try {
+      probeCanvas = document.createElement('canvas');
+      const gl =
+        probeCanvas.getContext('webgl2') ||
+        (probeCanvas.getContext('webgl') as WebGLRenderingContext | null);
+      if (!gl) {
+        isSoftwareGl = true;
+        gpuRenderer = 'No WebGL';
+      } else {
+        const ext = gl.getExtension('WEBGL_debug_renderer_info');
+        const param = ext ? ext.UNMASKED_RENDERER_WEBGL : gl.RENDERER;
+        gpuRenderer = String(gl.getParameter(param) || 'WebGL');
+        isSoftwareGl = /SwiftShader|llvmpipe|softpipe|Software|Basic Render/i.test(gpuRenderer);
+        gl.getExtension('WEBGL_lose_context')?.loseContext();
+      }
+    } catch {
+      isSoftwareGl = true;
+      gpuRenderer = 'Unavailable';
+    } finally {
+      probeCanvas = null;
+    }
+  }
+
+  const isLowEndCpu =
+    typeof navigator !== 'undefined' &&
+    typeof navigator.hardwareConcurrency === 'number' &&
+    navigator.hardwareConcurrency <= 4;
+
+  const deviceMem =
+    typeof navigator !== 'undefined'
+      ? (navigator as unknown as { deviceMemory?: number }).deviceMemory
+      : undefined;
+  const isLowEndMemory = typeof deviceMem === 'number' && deviceMem <= 4;
+
+  const forceLowFromQuery =
+    typeof window !== 'undefined' &&
+    new URLSearchParams(window.location.search).get('quality') === 'low';
+
+  const isAutoLowEnd = isSoftwareGl || isLowEndCpu || isLowEndMemory;
+
+  return {
+    isSoftwareGl,
+    gpuRenderer,
+    isLowEndCpu,
+    isLowEndMemory,
+    forceLowFromQuery,
+    isAutoLowEnd,
+  };
+}
+
+function resolveEffectiveTier(
+  mode: RenderQualityMode,
+  hw: HardwareInfo
+): EffectiveQualityTier {
+  if (mode === 'ECO') return 'ECO';
+  if (mode === 'HIGH') return 'HIGH';
+  return hw.isAutoLowEnd ? 'ECO' : 'BALANCED';
+}
+
+const QUALITY_OPTIONS: ReadonlyArray<{ mode: RenderQualityMode; label: string; ariaLabel: string }> = [
+  { mode: 'ECO', label: 'ECO', ariaLabel: 'Switch WebGL render quality to ECO (low power, no shadows)' },
+  { mode: 'AUTO', label: 'AUTO', ariaLabel: 'Switch WebGL render quality to AUTO (hardware adaptive)' },
+  { mode: 'HIGH', label: 'HIGH', ariaLabel: 'Switch WebGL render quality to HIGH (full resolution and shadows)' },
+];
+
 interface ThreeCanvasProps {
   controls: SimulationControlState;
   onSelectDrone: (id: number) => void;
@@ -35,6 +118,33 @@ export const ThreeCanvas: React.FC<ThreeCanvasProps> = ({
   const weatherSystemRef = useRef<WeatherSystem3D | null>(null);
   const sunLightRef = useRef<THREE.DirectionalLight | null>(null);
   const ambientLightRef = useRef<THREE.HemisphereLight | null>(null);
+  const fillLightRef = useRef<THREE.DirectionalLight | null>(null);
+  const pmremGeneratorRef = useRef<THREE.PMREMGenerator | null>(null);
+  const envRenderTargetRef = useRef<THREE.WebGLRenderTarget | null>(null);
+
+  // Adaptive render quality & WebGL resilience state
+  const hardwareInfoRef = useRef<HardwareInfo | null>(null);
+  const getHardwareInfo = () => {
+    if (!hardwareInfoRef.current) {
+      hardwareInfoRef.current = detectHardwareInfo();
+    }
+    return hardwareInfoRef.current;
+  };
+
+  const [qualityMode, setQualityMode] = useState<RenderQualityMode>(() =>
+    getHardwareInfo().forceLowFromQuery ? 'ECO' : 'AUTO'
+  );
+  const [effectiveTier, setEffectiveTier] = useState<EffectiveQualityTier>(() =>
+    resolveEffectiveTier(
+      getHardwareInfo().forceLowFromQuery ? 'ECO' : 'AUTO',
+      getHardwareInfo()
+    )
+  );
+  const effectiveTierRef = useRef<EffectiveQualityTier>(effectiveTier);
+  const applyQualityRef = useRef<((tier: EffectiveQualityTier) => void) | null>(null);
+  const isContextLostRef = useRef(false);
+  const [isContextLost, setIsContextLost] = useState(false);
+  const [webglError, setWebglError] = useState<string | null>(null);
 
   // OrbitControls reference for Free View mode
   const orbitControlsRef = useRef<OrbitControls | null>(null);
@@ -92,10 +202,20 @@ export const ThreeCanvas: React.FC<ThreeCanvasProps> = ({
     }
 
     // Immediately trigger a render tick if WebGL context and scene are ready
-    if (rendererRef.current && sceneRef.current && cameraRef.current) {
+    if (rendererRef.current && sceneRef.current && cameraRef.current && !isContextLostRef.current) {
       rendererRef.current.render(sceneRef.current, cameraRef.current);
     }
   }, [controls.activeScenarioId]);
+
+  // Apply live render quality changes without rebuilding the WebGL context or resetting the camera
+  useEffect(() => {
+    const tier = resolveEffectiveTier(qualityMode, getHardwareInfo());
+    effectiveTierRef.current = tier;
+    setEffectiveTier(tier);
+    if (!isContextLostRef.current && applyQualityRef.current) {
+      applyQualityRef.current(tier);
+    }
+  }, [qualityMode]);
 
   // Transition to specific camera viewpoint smoothly
   const handleSelectQuickView = useCallback((mode: CameraMode) => {
@@ -196,16 +316,8 @@ export const ThreeCanvas: React.FC<ThreeCanvasProps> = ({
     const container = containerRef.current;
     if (!container) return;
 
-    // Detect software WebGL guard per Three.js skill
-    const isSoftwareGl = (() => {
-      const gl = document.createElement('canvas').getContext('webgl2');
-      if (!gl) return true;
-      const ext = gl.getExtension('WEBGL_debug_renderer_info');
-      const param = ext ? ext.UNMASKED_RENDERER_WEBGL : gl.RENDERER;
-      const gpu = String(gl.getParameter(param));
-      gl.getExtension('WEBGL_lose_context')?.loseContext();
-      return /SwiftShader|llvmpipe|softpipe|Software|Basic Render/i.test(gpu);
-    })();
+    const hwInfo = getHardwareInfo();
+    const initialTier = effectiveTierRef.current;
 
     // 1. Scene & Atmosphere
     const scene = new THREE.Scene();
@@ -220,19 +332,41 @@ export const ThreeCanvas: React.FC<ThreeCanvasProps> = ({
     cameraRef.current = camera;
     camera.position.set(220, 260, 320);
 
-    // 3. Renderer with ACESFilmicToneMapping
-    const renderer = new THREE.WebGLRenderer({
-      antialias: !isSoftwareGl,
-      powerPreference: 'high-performance',
-      alpha: false,
-    });
+    // 3. Renderer with low-power preference in ECO and graceful fallback if creation throws
+    let renderer: THREE.WebGLRenderer | null = null;
+    const preferredPower: WebGLPowerPreference =
+      initialTier === 'ECO' ? 'low-power' : 'high-performance';
+
+    try {
+      renderer = new THREE.WebGLRenderer({
+        antialias: initialTier !== 'ECO' && !hwInfo.isSoftwareGl,
+        powerPreference: preferredPower,
+        alpha: false,
+      });
+    } catch {
+      try {
+        renderer = new THREE.WebGLRenderer({
+          antialias: false,
+          powerPreference: 'default',
+        });
+      } catch (err) {
+        const detail =
+          err instanceof Error ? err.message : 'Unable to initialize a WebGL rendering context.';
+        setWebglError(detail);
+        sceneRef.current = null;
+        cameraRef.current = null;
+        return;
+      }
+    }
+
+    setWebglError(null);
     rendererRef.current = renderer;
     renderer.setSize(width, height);
-    renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 2));
+    renderer.setPixelRatio(initialTier === 'ECO' ? 1 : Math.min(window.devicePixelRatio || 1, 2));
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 1.15;
-    renderer.shadowMap.enabled = !isSoftwareGl;
+    renderer.shadowMap.enabled = initialTier !== 'ECO';
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 
     container.appendChild(renderer.domElement);
@@ -271,22 +405,18 @@ export const ThreeCanvas: React.FC<ThreeCanvasProps> = ({
       }
     });
 
-    // Studio Environment Reflections
-    const pmremGenerator = new THREE.PMREMGenerator(renderer);
-    scene.environment = pmremGenerator.fromScene(new RoomEnvironment(), 0.04).texture;
-    pmremGenerator.dispose();
-
     // 4. Studio PBR Lighting Rig
-    const ambientLight = new THREE.HemisphereLight(0x8ad2ff, 0x151f2d, 0.85);
+    const ambientLight = new THREE.HemisphereLight(0x8ad2ff, 0x151f2d, initialTier === 'ECO' ? 1.2 : 0.85);
     ambientLightRef.current = ambientLight;
     scene.add(ambientLight);
 
+    const initialShadowSize = initialTier === 'HIGH' ? 2048 : 1024;
     const sunLight = new THREE.DirectionalLight(0xfffaed, 2.3);
     sunLight.name = 'realtime_shadow_sun';
     sunLight.position.set(220, 360, 200);
-    sunLight.castShadow = !isSoftwareGl;
-    sunLight.shadow.mapSize.width = 2048;
-    sunLight.shadow.mapSize.height = 2048;
+    sunLight.castShadow = initialTier !== 'ECO';
+    sunLight.shadow.mapSize.width = initialShadowSize;
+    sunLight.shadow.mapSize.height = initialShadowSize;
     sunLight.shadow.camera.near = 10;
     sunLight.shadow.camera.far = 950;
     const d = 300;
@@ -300,9 +430,75 @@ export const ThreeCanvas: React.FC<ThreeCanvasProps> = ({
     scene.add(sunLight);
     scene.add(sunLight.target);
 
-    const fillLight = new THREE.DirectionalLight(0x45b9f4, 0.7);
+    const fillLight = new THREE.DirectionalLight(0x45b9f4, initialTier === 'ECO' ? 0.9 : 0.7);
     fillLight.position.set(-200, 180, -200);
+    fillLightRef.current = fillLight;
     scene.add(fillLight);
+
+    // Helper to apply ECO / BALANCED / HIGH quality settings live without recreating WebGLRenderer
+    const activeRenderer = renderer;
+    const applyQualityTier = (tier: EffectiveQualityTier) => {
+      if (!activeRenderer || isContextLostRef.current) return;
+
+      const isEco = tier === 'ECO';
+      const targetPixelRatio = isEco ? 1 : Math.min(window.devicePixelRatio || 1, 2);
+      const w = container.clientWidth || window.innerWidth;
+      const h = container.clientHeight || window.innerHeight;
+      activeRenderer.setPixelRatio(targetPixelRatio);
+      if (w > 0 && h > 0) {
+        activeRenderer.setSize(w, h);
+      }
+
+      activeRenderer.shadowMap.enabled = !isEco;
+      sunLight.castShadow = !isEco;
+
+      if (!isEco) {
+        const targetShadowSize = tier === 'HIGH' ? 2048 : 1024;
+        if (sunLight.shadow.mapSize.width !== targetShadowSize || sunLight.shadow.mapSize.height !== targetShadowSize) {
+          sunLight.shadow.mapSize.set(targetShadowSize, targetShadowSize);
+          sunLight.shadow.map?.dispose();
+          sunLight.shadow.map = null;
+        }
+      }
+      activeRenderer.shadowMap.needsUpdate = true;
+
+      if (isEco) {
+        // Skip heavy RoomEnvironment PMREM generation on software GL / ECO tier
+        scene.environment = null;
+        if (envRenderTargetRef.current) {
+          envRenderTargetRef.current.dispose();
+          envRenderTargetRef.current = null;
+        }
+        ambientLight.intensity = 1.2;
+        fillLight.intensity = 0.9;
+      } else {
+        if (!envRenderTargetRef.current) {
+          try {
+            if (!pmremGeneratorRef.current) {
+              pmremGeneratorRef.current = new THREE.PMREMGenerator(activeRenderer);
+            }
+            const roomEnv = new RoomEnvironment();
+            const rt = pmremGeneratorRef.current.fromScene(roomEnv, 0.04);
+            roomEnv.dispose();
+            envRenderTargetRef.current = rt;
+          } catch {
+            // Gracefully fall back to direct lighting if PMREM fails on constrained GPUs
+            scene.environment = null;
+          }
+        }
+        if (envRenderTargetRef.current) {
+          scene.environment = envRenderTargetRef.current.texture;
+          ambientLight.intensity = 0.85;
+          fillLight.intensity = 0.7;
+        } else {
+          ambientLight.intensity = 1.2;
+          fillLight.intensity = 0.9;
+        }
+      }
+    };
+
+    applyQualityRef.current = applyQualityTier;
+    applyQualityTier(initialTier);
 
     // 5. Build Environment System
     const envSystem = createEnvironmentSystem(simulationEngine.activeScenarioId, simulationEngine.obstacles);
@@ -410,23 +606,35 @@ export const ThreeCanvas: React.FC<ThreeCanvasProps> = ({
 
     // 8. Resize Handler
     const handleResize = () => {
-      if (!container || !renderer || !camera) return;
+      if (!container || !activeRenderer || !camera) return;
       const w = container.clientWidth;
       const h = container.clientHeight;
+      if (w <= 0 || h <= 0) return;
       camera.aspect = w / h;
       camera.updateProjectionMatrix();
-      renderer.setSize(w, h);
+      activeRenderer.setPixelRatio(
+        effectiveTierRef.current === 'ECO' ? 1 : Math.min(window.devicePixelRatio || 1, 2)
+      );
+      activeRenderer.setSize(w, h);
     };
     window.addEventListener('resize', handleResize);
 
-    // 9. Main Animation / Simulation Render Loop
-    let animId: number;
+    // 9. Main Animation / Simulation Render Loop & WebGL Context-Loss Resilience
+    let animId: number | null = null;
+    let isDisposed = false;
     let lastTime = performance.now();
     let telemetryThrottleTimer = 0;
+    let frameCount = -1;
+    let prevShowLinks = controlsRef.current.showLinks;
+    let prevShowTrails = controlsRef.current.showTrails;
 
     const loop = (time: number) => {
+      if (isDisposed || isContextLostRef.current) {
+        animId = null;
+        return;
+      }
       animId = requestAnimationFrame(loop);
-      const dt = Math.min(0.1, (time - lastTime) / 1000);
+      const dt = Math.min(0.05, Math.max(0.0, (time - lastTime) / 1000));
       lastTime = time;
 
       // Advance simulation physics tick
@@ -569,9 +777,21 @@ export const ThreeCanvas: React.FC<ThreeCanvasProps> = ({
         dropLineMesh.visible = false;
       }
 
-      // 13. Update Communication Links & Flight Trails
-      envSystem.updateLinks(simulationEngine.drones, currentControls.showLinks);
-      envSystem.updateTrails(simulationEngine.drones, currentControls.showTrails);
+      // 13. Update Communication Links & Flight Trails (throttled to every 3rd frame in ECO mode)
+      frameCount = (frameCount + 1) % 3;
+      const linksChanged = currentControls.showLinks !== prevShowLinks;
+      const trailsChanged = currentControls.showTrails !== prevShowTrails;
+      if (
+        effectiveTierRef.current !== 'ECO' ||
+        frameCount === 0 ||
+        linksChanged ||
+        trailsChanged
+      ) {
+        envSystem.updateLinks(simulationEngine.drones, currentControls.showLinks);
+        envSystem.updateTrails(simulationEngine.drones, currentControls.showTrails);
+        prevShowLinks = currentControls.showLinks;
+        prevShowTrails = currentControls.showTrails;
+      }
 
       // 14. Camera Management: Free View with OrbitControls vs. Preset Telemetry Tracking
       const curMode = activeModeRef.current || 'FREE_VIEW';
@@ -738,28 +958,201 @@ export const ThreeCanvas: React.FC<ThreeCanvasProps> = ({
       }
     };
 
+    const handleContextLost = (event: Event) => {
+      event.preventDefault();
+      isContextLostRef.current = true;
+      setIsContextLost(true);
+      if (animId !== null) {
+        cancelAnimationFrame(animId);
+        animId = null;
+      }
+    };
+
+    const handleContextRestored = () => {
+      if (isDisposed) return;
+      isContextLostRef.current = false;
+      setIsContextLost(false);
+      // Invalidate previous GPU-backed PMREM resources so they regenerate on the restored context
+      if (envRenderTargetRef.current) {
+        envRenderTargetRef.current.dispose();
+        envRenderTargetRef.current = null;
+      }
+      scene.environment = null;
+      if (pmremGeneratorRef.current) {
+        pmremGeneratorRef.current.dispose();
+        pmremGeneratorRef.current = null;
+      }
+      sunLight.shadow.map?.dispose();
+      sunLight.shadow.map = null;
+      handleResize();
+      applyQualityTier(effectiveTierRef.current);
+      activeRenderer.shadowMap.needsUpdate = true;
+      lastTime = performance.now();
+      if (animId === null) {
+        animId = requestAnimationFrame(loop);
+      }
+    };
+
+    activeRenderer.domElement.addEventListener('webglcontextlost', handleContextLost, false);
+    activeRenderer.domElement.addEventListener('webglcontextrestored', handleContextRestored, false);
+
+    isContextLostRef.current = false;
     animId = requestAnimationFrame(loop);
 
     return () => {
-      cancelAnimationFrame(animId);
+      isDisposed = true;
+      applyQualityRef.current = null;
+      if (animId !== null) {
+        cancelAnimationFrame(animId);
+        animId = null;
+      }
       window.removeEventListener('resize', handleResize);
-      renderer.domElement.removeEventListener('pointerdown', onPointerDown);
-      renderer.domElement.removeEventListener('pointerup', onPointerUp);
-      renderer.domElement.removeEventListener('contextmenu', onContextMenu);
+      activeRenderer.domElement.removeEventListener('pointerdown', onPointerDown);
+      activeRenderer.domElement.removeEventListener('pointerup', onPointerUp);
+      activeRenderer.domElement.removeEventListener('contextmenu', onContextMenu);
+      activeRenderer.domElement.removeEventListener('webglcontextlost', handleContextLost, false);
+      activeRenderer.domElement.removeEventListener('webglcontextrestored', handleContextRestored, false);
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('keyup', onKeyUp);
+      dropLineGeo.dispose();
+      dropLineMat.dispose();
+      conflictGeo.dispose();
+      conflictMat.dispose();
+      sunLight.shadow.map?.dispose();
+      sunLight.shadow.map = null;
+      if (envRenderTargetRef.current) {
+        envRenderTargetRef.current.dispose();
+        envRenderTargetRef.current = null;
+      }
+      scene.environment = null;
+      if (pmremGeneratorRef.current) {
+        pmremGeneratorRef.current.dispose();
+        pmremGeneratorRef.current = null;
+      }
       orbitControls.dispose();
-      renderer.dispose();
-      if (container.contains(renderer.domElement)) {
-        container.removeChild(renderer.domElement);
+      activeRenderer.dispose();
+      sceneRef.current = null;
+      rendererRef.current = null;
+      cameraRef.current = null;
+      orbitControlsRef.current = null;
+      sunLightRef.current = null;
+      ambientLightRef.current = null;
+      fillLightRef.current = null;
+      envSystemRef.current = null;
+      weatherSystemRef.current = null;
+      drones3DMap.current.clear();
+      if (container.contains(activeRenderer.domElement)) {
+        container.removeChild(activeRenderer.domElement);
       }
     };
   }, [onSelectDrone, onCameraModeChange, onUpdateControls]);
 
+  const effectiveBadgeHint =
+    qualityMode === 'AUTO' ? (effectiveTier === 'ECO' ? 'ECO' : '1x') : null;
+
   return (
     <div className={`relative w-full h-full overflow-hidden select-none ${className}`}>
       {/* Three.js Canvas Container */}
-      <div ref={containerRef} className="absolute inset-0 w-full h-full cursor-grab active:cursor-grabbing" />
+      <div
+        ref={containerRef}
+        className="absolute inset-0 w-full h-full cursor-grab active:cursor-grabbing"
+      />
+
+      {/* Compact Top-Left WebGL Render Quality Switcher */}
+      {!webglError && (
+        <div
+          role="group"
+          aria-label="WebGL render quality selector"
+          className="absolute top-3 left-3 z-30 flex items-center gap-0.5 rounded-lg border border-[#2A384A] bg-[#151F2D]/85 p-0.5 backdrop-blur-md shadow-lg"
+        >
+          {QUALITY_OPTIONS.map(({ mode, label, ariaLabel }) => {
+            const isSelected = qualityMode === mode;
+            const title =
+              mode === 'AUTO'
+                ? `Auto quality (currently ${effectiveTier === 'ECO' ? 'ECO' : 'BALANCED'})`
+                : ariaLabel;
+            return (
+              <button
+                key={mode}
+                type="button"
+                onClick={() => setQualityMode(mode)}
+                aria-label={ariaLabel}
+                aria-pressed={isSelected}
+                title={title}
+                className={`cursor-pointer rounded-md px-2 py-1 font-mono text-[10px] font-semibold tracking-wider transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#8ad2ff] ${
+                  isSelected
+                    ? mode === 'ECO'
+                      ? 'bg-[#51dea3]/20 text-[#51dea3] border border-[#51dea3]/40'
+                      : mode === 'HIGH'
+                      ? 'bg-[#8ad2ff]/20 text-[#8ad2ff] border border-[#8ad2ff]/40'
+                      : 'bg-[#45b9f4]/20 text-[#EAF1F8] border border-[#45b9f4]/40'
+                    : 'border border-transparent text-[#9BAABD] hover:text-[#EAF1F8] hover:bg-[#1B2838]/70'
+                }`}
+              >
+                {label}
+                {mode === 'AUTO' && isSelected && effectiveBadgeHint === 'ECO' && (
+                  <span className="ml-1 text-[9px] text-[#51dea3]">ECO</span>
+                )}
+              </button>
+            );
+          })}
+        </div>
+      )}
+
+      {/* WebGL Context-Lost Amber Status Overlay */}
+      {isContextLost && !webglError && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="absolute inset-0 z-40 flex items-center justify-center bg-[#0e141c]/80 backdrop-blur-sm p-6"
+        >
+          <div className="max-w-sm w-full rounded-xl border border-[#F5B84B]/50 bg-[#151F2D]/95 p-5 shadow-2xl text-center">
+            <div className="mx-auto mb-3 flex h-9 w-9 items-center justify-center rounded-full border border-[#F5B84B]/40 bg-[#F5B84B]/15">
+              <span className="h-2.5 w-2.5 rounded-full bg-[#F5B84B] animate-pulse" />
+            </div>
+            <h3 className="font-mono text-xs font-semibold tracking-wider uppercase text-[#F5B84B]">
+              WebGL Context Paused
+            </h3>
+            <p className="mt-2 text-xs leading-relaxed text-[#9BAABD]">
+              The browser reclaimed the 3D graphics context. Rendering is paused and will resume automatically once restored.
+            </p>
+            <button
+              type="button"
+              onClick={() => setQualityMode('ECO')}
+              aria-label="Switch to ECO mode to reduce GPU memory pressure"
+              className="mt-4 cursor-pointer rounded-md border border-[#F5B84B]/40 bg-[#F5B84B]/15 px-3 py-1.5 font-mono text-[11px] font-semibold text-[#F5B84B] hover:bg-[#F5B84B]/25 transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#F5B84B]"
+            >
+              Switch to ECO Mode
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* WebGL Unsupported Diagnostic Fallback Card */}
+      {webglError && (
+        <div
+          role="alert"
+          className="absolute inset-0 z-40 flex items-center justify-center bg-[#0e141c] p-6"
+        >
+          <div className="max-w-md w-full rounded-xl border border-[#F06B72]/40 bg-[#151F2D] p-6 shadow-2xl">
+            <div className="flex items-center gap-2.5">
+              <span className="h-2.5 w-2.5 rounded-full bg-[#F06B72]" />
+              <h3 className="font-mono text-xs font-semibold tracking-wider uppercase text-[#EAF1F8]">
+                3D Viewport Unavailable
+              </h3>
+            </div>
+            <p className="mt-3 text-xs leading-relaxed text-[#9BAABD]">
+              HIVE could not initialize a WebGL rendering context on this device. Switch to the 2D Tactical Radar view, enable hardware acceleration in your browser settings, or update your GPU drivers.
+            </p>
+            <div className="mt-4 rounded-lg border border-[#2A384A] bg-[#090f16] p-3 font-mono text-[11px] text-[#9BAABD] break-words">
+              <div className="text-[#F06B72]">Diagnostic: {webglError}</div>
+              <div className="mt-1 text-[#9BAABD]/80">
+                Renderer probe: {getHardwareInfo().gpuRenderer}
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

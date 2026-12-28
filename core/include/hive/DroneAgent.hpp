@@ -24,6 +24,9 @@ public:
     // Optional MessageBus for network IO
     void setMessageBus(MessageBus* bus) { m_bus = bus; }
 
+    // Deterministic RNG seeding for sensor noise
+    void setSeed(uint64_t seed) { m_sensors.setSeed(seed); }
+
     const DroneState& getState() const { return m_state; }
 
     // Add metrics reference

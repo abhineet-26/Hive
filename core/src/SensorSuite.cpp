@@ -8,6 +8,11 @@ SensorSuite::SensorSuite() {
     m_rng.seed(rd());
 }
 
+void SensorSuite::setSeed(uint64_t seed) {
+    std::seed_seq seq{static_cast<uint32_t>(seed & 0xFFFFFFFFu), static_cast<uint32_t>(seed >> 32)};
+    m_rng.seed(seq);
+}
+
 void SensorSuite::setGpsNoise(double stddev) { m_gpsNoise = stddev; }
 void SensorSuite::setImuNoise(double stddev) { m_imuNoise = stddev; }
 void SensorSuite::setCompassNoise(double stddev) { m_compassNoise = stddev; }

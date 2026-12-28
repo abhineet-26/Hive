@@ -6,6 +6,29 @@
 #include "hive/SpatialPartition.hpp"
 namespace hive {
 
+namespace {
+
+DroneState stripTrail(const DroneState& src) {
+    DroneState dst;
+    dst.id = src.id;
+    dst.position = src.position;
+    dst.velocity = src.velocity;
+    dst.acceleration = src.acceleration;
+    dst.orientation = src.orientation;
+    dst.role = src.role;
+    dst.leaderId = src.leaderId;
+    dst.battery = src.battery;
+    dst.state = src.state;
+    dst.isAlive = src.isAlive;
+    dst.motorFailed = src.motorFailed;
+    dst.gpsFailed = src.gpsFailed;
+    dst.sensorsFailed = src.sensorsFailed;
+    dst.batteryDegradeRate = src.batteryDegradeRate;
+    return dst;
+}
+
+} // namespace
+
 SimEngine::SimEngine(const Environment& env)
     : m_environment(env), m_metrics(std::make_shared<Metrics>()) {
 }
@@ -15,6 +38,12 @@ void SimEngine::addAgent(std::unique_ptr<DroneAgent> agent) {
         throw std::invalid_argument("Cannot add null agent to SimEngine");
     }
     agent->setMetrics(m_metrics);
+    if (m_deterministicSeed.has_value()) {
+        agent->setSeed(*m_deterministicSeed + agent->getState().id);
+    }
+    if (m_peerBus) {
+        agent->setMessageBus(m_peerBus.get());
+    }
     m_agents.push_back(std::move(agent));
 }
 
@@ -31,20 +60,20 @@ void SimEngine::removeAgent(uint32_t agentId) {
 void SimEngine::tick(double dt) {
     auto tickStart = std::chrono::high_resolution_clock::now();
 
-    // Gather all peer states to pass to each agent (simulate the network/bus for now)
+    // Gather lightweight peer states (without trails) for SpatialPartition
     std::vector<DroneState> allStates;
     allStates.reserve(m_agents.size());
     for (const auto& agent : m_agents) {
-        allStates.push_back(agent->getState());
+        allStates.push_back(stripTrail(agent->getState()));
     }
 
-    SpatialPartition partition(50.0); // Use 50m cell size, matches typical sensor range
+    SpatialPartition partition(60.0); // 60m baseline sensing/separation radius (HIVE_RULES.md §7)
     partition.build(allStates);
 
     // Tick each agent
     for (auto& agent : m_agents) {
         // Exclude the agent itself from its peer list, only query nearby drones
-        std::vector<DroneState> nearby = partition.getNearbyDrones(agent->getState().position, 50.0);
+        std::vector<DroneState> nearby = partition.getNearbyDrones(agent->getState().position, 60.0);
         std::vector<DroneState> peers;
         peers.reserve(nearby.size());
         for (const auto& state : nearby) {
@@ -184,6 +213,20 @@ void SimEngine::setAgentWaypoint(uint32_t droneId, const Vec3& waypoint) {
             agent->setWaypoint(waypoint);
             break;
         }
+    }
+}
+
+void SimEngine::setDeterministicSeed(uint64_t seed) {
+    m_deterministicSeed = seed;
+    for (auto& agent : m_agents) {
+        agent->setSeed(seed + agent->getState().id);
+    }
+}
+
+void SimEngine::setPeerBus(std::shared_ptr<MessageBus> bus) {
+    m_peerBus = std::move(bus);
+    for (auto& agent : m_agents) {
+        agent->setMessageBus(m_peerBus.get());
     }
 }
 

@@ -41,6 +41,19 @@ export const EventsLogsView: React.FC<EventsLogsViewProps> = ({
     DEBUG: events.filter((e) => e.severity === 'DEBUG').length,
   };
 
+  const totalEvents = events.length;
+  const subsystemDistribution = [
+    { key: 'SIM-CORE', label: 'SIM-CORE', color: '#8ad2ff' },
+    { key: 'MESH-UDP', label: 'MESH-UDP', color: '#51dea3' },
+    { key: 'RAFT-P2P', label: 'RAFT-P2P', color: '#38bdf8' },
+    { key: 'LLM-GATE', label: 'LLM-GATE', color: '#d2c1ff' },
+    { key: 'GPWS-FAILSAFE', label: 'GPWS-FAILSAFE', color: '#F06B72' },
+  ].map((sub) => {
+    const count = events.filter((e) => e.subsystem === sub.key).length;
+    const pct = totalEvents === 0 ? 0 : (count / totalEvents) * 100;
+    return { ...sub, count, pct };
+  });
+
   // Generate synthetic hex representation of the event
   const generateHexDump = (ev: SimEvent | null) => {
     if (!ev) return 'NO DATA';
@@ -70,7 +83,7 @@ export const EventsLogsView: React.FC<EventsLogsViewProps> = ({
                 ? 'bg-[#51dea3]/10 text-[#51dea3] border-[#51dea3]/30'
                 : 'bg-[#f59e0b]/10 text-[#f59e0b] border-[#f59e0b]/30'
             }`}>
-              {dataMode === 'LIVE' ? 'LIVE C++' : 'MOCK'} | BUFFER: {events.length} / 500
+              {dataMode === 'LIVE' ? 'LIVE C++' : 'MOCK'} | BUFFER: {events.length} EVENTS
             </span>
           </div>
           <p className="text-xs font-mono text-[#9BAABD] mt-1">
@@ -81,6 +94,8 @@ export const EventsLogsView: React.FC<EventsLogsViewProps> = ({
         <div className="flex items-center gap-3">
           <button
             onClick={() => setAutoScroll(!autoScroll)}
+            aria-label={autoScroll ? 'Pause automatic log scrolling' : 'Enable automatic log scrolling'}
+            aria-pressed={autoScroll}
             className={`flex items-center gap-1.5 px-3 py-1.5 text-xs font-mono font-bold uppercase rounded border transition-colors cursor-pointer ${
               autoScroll
                 ? 'bg-[#152335] text-[#51dea3] border-[#51dea3]/40'
@@ -95,6 +110,7 @@ export const EventsLogsView: React.FC<EventsLogsViewProps> = ({
 
           <button
             onClick={onClearEvents}
+            aria-label="Clear event log ring buffer"
             className="flex items-center gap-1.5 px-3 py-1.5 bg-[#1C2C3F] hover:bg-[#253950] text-[#9BAABD] hover:text-white text-xs font-mono uppercase rounded border border-[#2A384A] transition-colors cursor-pointer"
           >
             <span className="material-symbols-outlined text-sm">clear_all</span>
@@ -103,49 +119,36 @@ export const EventsLogsView: React.FC<EventsLogsViewProps> = ({
         </div>
       </div>
 
-      {/* Subsystem Telemetry Distribution */}
-      <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
-        <div className="bg-[#101925] border border-[#2A384A] p-3 rounded-lg font-mono">
-          <div className="flex justify-between text-[10px] text-[#9BAABD] mb-1">
-            <span>NAV / KINEMATICS</span>
-            <span className="text-[#8ad2ff] font-bold">44.2%</span>
+      {/* Subsystem Telemetry Distribution (computed directly from events) */}
+      <div className="grid grid-cols-2 md:grid-cols-5 gap-3" aria-label="Subsystem event distribution">
+        {subsystemDistribution.map((sub) => (
+          <div key={sub.key} className="bg-[#101925] border border-[#2A384A] p-3 rounded-lg font-mono">
+            <div className="flex justify-between text-[10px] text-[#9BAABD] mb-1">
+              <span>{sub.label}</span>
+              <span className="font-bold" style={{ color: sub.color }}>
+                {sub.count} ({sub.pct.toFixed(1)}%)
+              </span>
+            </div>
+            <div
+              className="h-1.5 bg-[#1C2C3F] rounded-full overflow-hidden"
+              role="progressbar"
+              aria-label={`${sub.label} event share`}
+              aria-valuenow={Math.round(sub.pct)}
+              aria-valuemin={0}
+              aria-valuemax={100}
+            >
+              <div
+                className="h-full transition-all duration-200"
+                style={{ width: `${sub.pct}%`, backgroundColor: sub.color }}
+              ></div>
+            </div>
           </div>
-          <div className="h-1.5 bg-[#1C2C3F] rounded-full overflow-hidden">
-            <div className="h-full bg-[#8ad2ff]" style={{ width: '44.2%' }}></div>
-          </div>
-        </div>
-        <div className="bg-[#101925] border border-[#2A384A] p-3 rounded-lg font-mono">
-          <div className="flex justify-between text-[10px] text-[#9BAABD] mb-1">
-            <span>RF MESH / RAFT</span>
-            <span className="text-[#51dea3] font-bold">29.1%</span>
-          </div>
-          <div className="h-1.5 bg-[#1C2C3F] rounded-full overflow-hidden">
-            <div className="h-full bg-[#51dea3]" style={{ width: '29.1%' }}></div>
-          </div>
-        </div>
-        <div className="bg-[#101925] border border-[#2A384A] p-3 rounded-lg font-mono">
-          <div className="flex justify-between text-[10px] text-[#9BAABD] mb-1">
-            <span>LLM MISSION DISPATCH</span>
-            <span className="text-[#d2c1ff] font-bold">16.5%</span>
-          </div>
-          <div className="h-1.5 bg-[#1C2C3F] rounded-full overflow-hidden">
-            <div className="h-full bg-[#d2c1ff]" style={{ width: '16.5%' }}></div>
-          </div>
-        </div>
-        <div className="bg-[#101925] border border-[#2A384A] p-3 rounded-lg font-mono">
-          <div className="flex justify-between text-[10px] text-[#9BAABD] mb-1">
-            <span>CHAOS & FAULTS</span>
-            <span className="text-[#F06B72] font-bold">10.2%</span>
-          </div>
-          <div className="h-1.5 bg-[#1C2C3F] rounded-full overflow-hidden">
-            <div className="h-full bg-[#F06B72]" style={{ width: '10.2%' }}></div>
-          </div>
-        </div>
+        ))}
       </div>
 
       {/* Filter and Search Bar */}
       <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 bg-[#101925] p-3 rounded-lg border border-[#2A384A]">
-        <div className="flex items-center gap-1.5 overflow-x-auto">
+        <div className="flex items-center gap-1.5 overflow-x-auto" role="group" aria-label="Filter events by severity">
           {(['ALL', 'CRIT', 'WARN', 'INFO', 'DEBUG'] as const).map((sev) => {
             const count = severityCounts[sev];
             const active = selectedSeverity === sev;
@@ -153,6 +156,8 @@ export const EventsLogsView: React.FC<EventsLogsViewProps> = ({
               <button
                 key={sev}
                 onClick={() => setSelectedSeverity(sev)}
+                aria-label={`Filter events by severity ${sev} (${count})`}
+                aria-pressed={active}
                 className={`px-2.5 py-1 rounded text-xs font-mono font-bold uppercase transition-colors whitespace-nowrap cursor-pointer flex items-center gap-1.5 ${
                   active
                     ? sev === 'CRIT'
@@ -182,6 +187,7 @@ export const EventsLogsView: React.FC<EventsLogsViewProps> = ({
             type="text"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
+            aria-label="Search event logs by payload, drone ID, or subsystem"
             placeholder="Search payload, drone ID, subsystem..."
             className="w-full sm:w-64 pl-8 pr-3 py-1 bg-[#152335] border border-[#2A384A] rounded text-xs font-mono text-white placeholder-[#64748B] focus:outline-none focus:border-[#8ad2ff]"
           />
@@ -267,10 +273,13 @@ export const EventsLogsView: React.FC<EventsLogsViewProps> = ({
               Packet Envelope Inspector
             </span>
 
-            <div className="flex gap-1">
+            <div className="flex gap-1" role="tablist" aria-label="Packet inspector format">
               {(['json', 'protobuf', 'hex'] as const).map((tab) => (
                 <button
                   key={tab}
+                  role="tab"
+                  aria-selected={inspectorTab === tab}
+                  aria-label={`Inspect event payload as ${tab.toUpperCase()}`}
                   onClick={() => setInspectorTab(tab)}
                   className={`px-2 py-0.5 rounded text-[10px] font-mono font-bold uppercase transition-colors cursor-pointer ${
                     inspectorTab === tab
@@ -355,8 +364,8 @@ message EventNotification {
               </div>
 
               <div className="pt-3 border-t border-[#2A384A] flex justify-between items-center text-[10px] font-mono text-[#9BAABD]">
-                <span>TRANSPORT: UDP MULTICAST 239.255.0.1:9099</span>
-                <span className="text-[#51dea3]">CHECKSUM OK</span>
+                <span>SOURCE: {dataMode === 'LIVE' ? 'WS BRIDGE (LIVE C++)' : 'LOCAL MOCK RING BUFFER'}</span>
+                <span className="text-[#51dea3]">TICK #{selectedEvent.tick}</span>
               </div>
             </div>
           ) : (

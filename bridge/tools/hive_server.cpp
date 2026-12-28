@@ -1,7 +1,9 @@
 #include "hive/DroneAgent.hpp"
 #include "hive/Environment.hpp"
+#include "hive/FaultInjector.hpp"
 #include "hive/HiveBridge.hpp"
 #include "hive/HiveProtocol.hpp"
+#include "hive/InProcessMessageBus.hpp"
 #include "hive/Replay.hpp"
 #include "hive/SimEngine.hpp"
 #include <nlohmann/json.hpp>
@@ -103,6 +105,8 @@ struct ServerState {
     double formationSpacing = 14.0;
     double speedMultiplier = 1.0;
     BridgeNetworkFault networkFault;
+    std::shared_ptr<InProcessMessageBus> rawBus = std::make_shared<InProcessMessageBus>();
+    std::shared_ptr<FaultInjector> faultInjector = std::make_shared<FaultInjector>(rawBus);
     std::shared_ptr<ReplayRecorder> recorder = std::make_shared<ReplayRecorder>();
     bool isRecording = true;
 
@@ -281,6 +285,12 @@ CommandResult processCommand(std::shared_ptr<SimEngine>& engine, Environment& en
             : static_cast<int>(engine->getAgents().size());
         if (count < 1) count = 16;
         engine = std::make_shared<SimEngine>(env);
+        state.rawBus = std::make_shared<InProcessMessageBus>();
+        state.faultInjector = std::make_shared<FaultInjector>(state.rawBus);
+        state.faultInjector->setDropRate(0.0);
+        state.faultInjector->setLatency(std::chrono::milliseconds(0));
+        state.faultInjector->setMetrics(engine->getMetrics());
+        engine->setPeerBus(state.faultInjector);
         if (state.isRecording && state.recorder) {
             state.recorder->clear();
             engine->setReplayRecorder(state.recorder);
@@ -379,11 +389,13 @@ CommandResult processCommand(std::shared_ptr<SimEngine>& engine, Environment& en
 
     if (cmd.command == "inject_network_fault") {
         if (payload.contains("packetLossPercent")) {
-            state.networkFault.packetLossPercent = payload["packetLossPercent"].get<double>();
+            state.networkFault.packetLossPercent = std::clamp(payload["packetLossPercent"].get<double>(), 0.0, 100.0);
         }
         if (payload.contains("latencyMs")) {
-            state.networkFault.latencyMs = payload["latencyMs"].get<double>();
+            state.networkFault.latencyMs = std::max(0.0, payload["latencyMs"].get<double>());
         }
+        state.faultInjector->setDropRate(state.networkFault.packetLossPercent / 100.0);
+        state.faultInjector->setLatency(std::chrono::milliseconds(static_cast<long long>(state.networkFault.latencyMs)));
         std::ostringstream desc;
         desc << "+" << state.networkFault.latencyMs << "ms / " << state.networkFault.packetLossPercent << "% loss";
         state.pushFault("Network", "Swarm Mesh", desc.str());
@@ -396,6 +408,8 @@ CommandResult processCommand(std::shared_ptr<SimEngine>& engine, Environment& en
         engine->clearAllFaults();
         state.faults.clear();
         state.networkFault = {};
+        state.faultInjector->setDropRate(0.0);
+        state.faultInjector->setLatency(std::chrono::milliseconds(0));
         state.pushEvent("INFO", "SIM-CORE", "HOST-DAEMON", "All active faults cleared and drones restored.");
         sendImmediateSnapshot = true;
         return CommandResult::accept(cmd.requestId, cmd.command);
@@ -439,6 +453,8 @@ int main(int argc, char** argv) {
     ServerState state;
     Environment env = buildEnvironmentForScenario(state.scenarioId);
     auto engine = std::make_shared<SimEngine>(env);
+    state.faultInjector->setMetrics(engine->getMetrics());
+    engine->setPeerBus(state.faultInjector);
     engine->setReplayRecorder(state.recorder);
 
     spawnInitialSwarm(*engine, state, initialDrones);

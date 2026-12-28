@@ -96,8 +96,13 @@ export const EnvironmentView: React.FC<EnvironmentViewProps> = ({
               <span className="material-symbols-outlined text-[16px] text-[#8ad2ff]">map</span>
               Scenario Archetype Catalog
             </div>
-            <span className="font-mono text-[9px] text-[#9BAABD]">5 VALIDATED PROFILES</span>
+            <span className="font-mono text-[9px] text-[#51dea3] bg-[#51dea3]/10 px-1.5 py-0.5 rounded border border-[#51dea3]/30">
+              C++ ENVIRONMENT (LIVE)
+            </span>
           </div>
+          <p className="font-mono text-[9.5px] text-[#9BAABD]">
+            Selecting a scenario updates the authoritative C++ Environment &amp; obstacles when connected in LIVE mode.
+          </p>
 
           <div className="flex flex-col gap-2">
             {Object.values(SCENARIO_CATALOG).map((sc) => {
@@ -233,18 +238,23 @@ export const EnvironmentView: React.FC<EnvironmentViewProps> = ({
             </div>
           </div>
 
-          {/* Dynamic Weather System Layer (Clear, Rainy, Foggy) */}
+          {/* Dynamic Weather System Layer (VISUAL ONLY — Three.js) */}
           <div className="p-3 bg-[#151F2D] rounded border border-[#2A384A] flex flex-col gap-2.5">
-            <div className="flex items-center justify-between pb-1 border-b border-[#2A384A]">
+            <div className="flex flex-wrap items-center justify-between gap-2 pb-1 border-b border-[#2A384A]">
               <span className="font-mono text-[11px] font-bold text-[#EAF1F8] flex items-center gap-1.5">
                 <span className="material-symbols-outlined text-[16px] text-[#38bdf8]">cloud_sync</span>
-                Dynamic 3D Weather System Layer (PBR & Atmospheric Effects)
+                Dynamic 3D Weather Overlay
               </span>
-              <span className="font-mono text-[9px] text-[#51dea3] font-bold">REAL-TIME SHADER ENGINE</span>
+              <span className="font-mono text-[9px] text-[#F5B84B] bg-[#F5B84B]/10 px-1.5 py-0.5 rounded border border-[#F5B84B]/40 font-bold">
+                VISUAL ONLY — Three.js
+              </span>
             </div>
+            <p className="font-mono text-[9.5px] text-[#9BAABD]">
+              Client-side rendering preset only. Does not alter C++ aerodynamic physics, sensor noise, or drone dynamics.
+            </p>
 
             {/* Weather Selector Buttons */}
-            <div className="grid grid-cols-3 gap-2">
+            <div className="grid grid-cols-3 gap-2" role="group" aria-label="Visual weather preset selector (Three.js visual only)">
               {[
                 {
                   id: 'clear' as const,
@@ -273,6 +283,8 @@ export const EnvironmentView: React.FC<EnvironmentViewProps> = ({
                   <button
                     key={w.id}
                     onClick={() => handleSelectWeather(w.id)}
+                    aria-label={`${w.label} (visual only Three.js preset)`}
+                    aria-pressed={isSelected}
                     className={`p-2.5 rounded border text-left flex flex-col gap-1 transition-all cursor-pointer ${
                       isSelected
                         ? 'bg-[#182638] border-[#38bdf8]'

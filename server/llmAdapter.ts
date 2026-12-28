@@ -39,6 +39,75 @@ export interface LlmAdapterResult {
   rawTimestamp: string;
 }
 
+export type LlmAuditOutcome = 'PROPOSED' | 'READ_ONLY' | 'REJECTED' | 'FALLBACK';
+
+export interface LlmAuditEntry {
+  requestId: string;
+  timestamp: string;
+  source: string;
+  tool: string;
+  command: string;
+  parameters: Record<string, unknown>;
+  outcome: LlmAuditOutcome;
+  readOnly: boolean;
+  errorCode?: string;
+}
+
+export const MAX_AUDIT_ENTRIES = 200;
+
+const SENSITIVE_KEY_PATTERN = /(api[-_]?key|secret|token|password|authorization|credential)/i;
+const auditLogBuffer: LlmAuditEntry[] = [];
+
+function sanitizeAuditValue(value: unknown): unknown {
+  if (Array.isArray(value)) {
+    return value.map((item) => sanitizeAuditValue(item));
+  }
+  if (value && typeof value === 'object') {
+    const sanitized: Record<string, unknown> = {};
+    for (const [key, val] of Object.entries(value as Record<string, unknown>)) {
+      sanitized[key] = SENSITIVE_KEY_PATTERN.test(key) ? '[REDACTED]' : sanitizeAuditValue(val);
+    }
+    return sanitized;
+  }
+  return value;
+}
+
+function sanitizeAuditParameters(params: unknown): Record<string, unknown> {
+  if (!params || typeof params !== 'object' || Array.isArray(params)) {
+    return {};
+  }
+  return sanitizeAuditValue(params) as Record<string, unknown>;
+}
+
+function recordAuditEntry(entry: LlmAuditEntry): void {
+  const safeEntry: LlmAuditEntry = {
+    requestId: entry.requestId,
+    timestamp: entry.timestamp,
+    source: entry.source,
+    tool: entry.tool,
+    command: entry.command,
+    parameters: sanitizeAuditParameters(entry.parameters),
+    outcome: entry.outcome,
+    readOnly: entry.readOnly,
+    ...(entry.errorCode ? { errorCode: entry.errorCode } : {})
+  };
+  if (auditLogBuffer.length >= MAX_AUDIT_ENTRIES) {
+    auditLogBuffer.shift();
+  }
+  auditLogBuffer.push(safeEntry);
+}
+
+export function getAuditLog(): LlmAuditEntry[] {
+  return auditLogBuffer.map((entry) => ({
+    ...entry,
+    parameters: sanitizeAuditParameters(entry.parameters)
+  }));
+}
+
+export function clearAuditLog(): void {
+  auditLogBuffer.length = 0;
+}
+
 export interface LlmProvider {
   name: string;
   generate(input: {
@@ -390,6 +459,17 @@ export async function planMissionWithAdapter(
   const rawTimestamp = new Date().toISOString();
 
   if (!prompt || typeof prompt !== 'string' || !prompt.trim()) {
+    recordAuditEntry({
+      requestId,
+      timestamp: rawTimestamp,
+      source: 'validator',
+      tool: 'none',
+      command: 'none',
+      parameters: {},
+      outcome: 'REJECTED',
+      readOnly: true,
+      errorCode: 'INVALID_PAYLOAD'
+    });
     return {
       success: false,
       requestId,
@@ -412,6 +492,17 @@ export async function planMissionWithAdapter(
       try {
         parsed = JSON.parse(rawText);
       } catch {
+        recordAuditEntry({
+          requestId,
+          timestamp: rawTimestamp,
+          source: options.provider.name,
+          tool: 'none',
+          command: 'none',
+          parameters: {},
+          outcome: 'REJECTED',
+          readOnly: true,
+          errorCode: 'INVALID_JSON'
+        });
         return {
           success: false,
           requestId,
@@ -423,6 +514,21 @@ export async function planMissionWithAdapter(
 
       const validated = validateProposalPayload(parsed);
       if (!validated.ok) {
+        const parsedObj = parsed && typeof parsed === 'object' ? (parsed as Record<string, unknown>) : null;
+        const attemptedTool = parsedObj && typeof parsedObj.tool === 'string' && parsedObj.tool.trim()
+          ? parsedObj.tool.trim().slice(0, 64)
+          : 'none';
+        recordAuditEntry({
+          requestId,
+          timestamp: rawTimestamp,
+          source: options.provider.name,
+          tool: attemptedTool,
+          command: 'none',
+          parameters: parsedObj ? sanitizeAuditParameters(parsedObj.parameters) : {},
+          outcome: 'REJECTED',
+          readOnly: true,
+          errorCode: validated.code
+        });
         return {
           success: false,
           requestId,
@@ -432,6 +538,16 @@ export async function planMissionWithAdapter(
         };
       }
 
+      recordAuditEntry({
+        requestId,
+        timestamp: rawTimestamp,
+        source: options.provider.name,
+        tool: validated.proposal.tool,
+        command: validated.proposal.command,
+        parameters: validated.proposal.parameters,
+        outcome: validated.proposal.readOnly ? 'READ_ONLY' : 'PROPOSED',
+        readOnly: validated.proposal.readOnly
+      });
       return {
         success: true,
         requestId,
@@ -440,22 +556,47 @@ export async function planMissionWithAdapter(
         rawTimestamp
       };
     } catch (err: any) {
+      const fallbackProposal = deterministicFallbackProposal(prompt, context);
+      const source = 'deterministic-fallback (provider-offline)';
+      recordAuditEntry({
+        requestId,
+        timestamp: rawTimestamp,
+        source,
+        tool: fallbackProposal.tool,
+        command: fallbackProposal.command,
+        parameters: fallbackProposal.parameters,
+        outcome: 'FALLBACK',
+        readOnly: fallbackProposal.readOnly,
+        errorCode: 'PROVIDER_OFFLINE'
+      });
       return {
         success: true,
         requestId,
-        source: 'deterministic-fallback (provider-offline)',
-        proposal: deterministicFallbackProposal(prompt, context),
+        source,
+        proposal: fallbackProposal,
         error: { code: 'PROVIDER_OFFLINE', message: err?.message || 'LLM provider failed' },
         rawTimestamp
       };
     }
   }
 
+  const deterministicProposal = deterministicFallbackProposal(prompt, context);
+  const source = 'deterministic-bridge-v1-adapter';
+  recordAuditEntry({
+    requestId,
+    timestamp: rawTimestamp,
+    source,
+    tool: deterministicProposal.tool,
+    command: deterministicProposal.command,
+    parameters: deterministicProposal.parameters,
+    outcome: deterministicProposal.readOnly ? 'READ_ONLY' : 'FALLBACK',
+    readOnly: deterministicProposal.readOnly
+  });
   return {
     success: true,
     requestId,
-    source: 'deterministic-bridge-v1-adapter',
-    proposal: deterministicFallbackProposal(prompt, context),
+    source,
+    proposal: deterministicProposal,
     rawTimestamp
   };
 }

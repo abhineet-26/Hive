@@ -4,6 +4,7 @@
 #include "hive/Environment.hpp"
 #include <vector>
 #include <random>
+#include <cstdint>
 
 namespace hive {
 
@@ -15,6 +16,8 @@ struct PerceivedEnvironment {
 class SensorSuite {
 public:
     SensorSuite();
+
+    void setSeed(uint64_t seed);
 
     // Noise and range configurations
     void setGpsNoise(double stddev);

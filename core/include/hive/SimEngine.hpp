@@ -7,6 +7,7 @@
 #include <vector>
 #include <memory>
 #include <set>
+#include <optional>
 
 namespace hive {
 
@@ -39,11 +40,19 @@ public:
     void setReplayRecorder(std::shared_ptr<ReplayRecorder> recorder) { m_recorder = recorder; }
     std::shared_ptr<ReplayRecorder> getReplayRecorder() const { return m_recorder; }
 
+    // Deterministic RNG seeding for existing and future agents
+    void setDeterministicSeed(uint64_t seed);
+
+    // Optional peer MessageBus attached to existing and future agents (null restores direct peers)
+    void setPeerBus(std::shared_ptr<MessageBus> bus);
+
 private:
     Environment m_environment;
-    std::vector<std::unique_ptr<DroneAgent>> m_agents;
     std::shared_ptr<Metrics> m_metrics;
+    std::shared_ptr<MessageBus> m_peerBus;
+    std::vector<std::unique_ptr<DroneAgent>> m_agents;
     std::shared_ptr<ReplayRecorder> m_recorder;
+    std::optional<uint64_t> m_deterministicSeed;
     std::set<std::pair<uint32_t, uint32_t>> m_collidingPairs;
 };
 

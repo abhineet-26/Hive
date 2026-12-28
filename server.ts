@@ -2,7 +2,12 @@ import express, { Request, Response } from 'express';
 import { createServer as createViteServer } from 'vite';
 import dotenv from 'dotenv';
 import { GoogleGenAI } from '@google/genai';
-import { LlmProvider, LlmTelemetryContext, planMissionWithAdapter } from './server/llmAdapter';
+import {
+  getAuditLog,
+  LlmProvider,
+  LlmTelemetryContext,
+  planMissionWithAdapter
+} from './server/llmAdapter';
 
 dotenv.config();
 
@@ -86,6 +91,12 @@ app.post('/api/mission-planner', async (req: Request, res: Response) => {
   }
 
   res.json(result);
+});
+
+// Bounded server-side LLM audit log endpoint (no credentials or raw secrets stored)
+app.get('/api/mission-audit', (_req: Request, res: Response) => {
+  const entries = getAuditLog();
+  res.json({ count: entries.length, entries });
 });
 
 async function startServer() {
