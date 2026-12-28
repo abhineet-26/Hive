@@ -78,6 +78,8 @@ struct BridgeFault {
 struct BridgeNetworkFault {
     double latencyMs = 0.0;
     double packetLossPercent = 0.0;
+    double duplicateRatePercent = 0.0;
+    bool blackout = false;
 };
 
 struct BridgeReplayStatus {

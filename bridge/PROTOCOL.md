@@ -22,7 +22,12 @@ Published periodically by `hive_server` (~20 Hz target) with authoritative C++ s
   "scenarioId": "GRID-07",
   "formation": "HEXAGONAL_LATTICE",
   "speedMultiplier": 1.0,
-  "networkFault": { "latencyMs": 0.0, "packetLossPercent": 0.0 },
+  "networkFault": {
+    "latencyMs": 0.0,
+    "packetLossPercent": 0.0,
+    "duplicateRatePercent": 0.0,
+    "blackout": false
+  },
   "replay": { "recording": true, "frameCount": 120, "latestTick": 1200 },
   "drones": [
     {
@@ -53,6 +58,8 @@ Published periodically by `hive_server` (~20 Hz target) with authoritative C++ s
     "leaderChanges": 1,
     "averageBattery": 98.4,
     "coveragePercentage": 0.16,
+    "resolvedCells": 3,
+    "totalCells": 1600,
     "averageTickDurationMs": 0.12,
     "averageRecoveryTimeMs": 0.0,
     "tickCount": 1200
@@ -118,10 +125,24 @@ Published periodically by `hive_server` (~20 Hz target) with authoritative C++ s
 | `fail_gps` | `{ droneId?: uint32 }` | Trigger GPS failure |
 | `fail_sensors` | `{ droneId?: uint32 }` | Trigger sensor failure |
 | `degrade_battery` | `{ droneId?: uint32, multiplier: double 0.1..50.0 }` | Increase/adjust battery drain rate |
-| `inject_network_fault` | `{ packetLossPercent?: 0..100, latencyMs?: 0..1000 }` | Configure swarm network fault profile |
+| `inject_network_fault` | `{ packetLossPercent?: 0..100, latencyMs?: 0..1000, duplicateRatePercent?: 0..100, blackout?: boolean }` | Configure swarm network fault profile |
 | `clear_faults` | `{}` | Clear faults & restore agent flags |
 | `replay_start` | `{}` | Enable C++ `ReplayRecorder` |
 | `replay_stop` | `{}` | Pause C++ `ReplayRecorder` |
+| `replay_clear` | `{}` | Clear buffered frames, events, and commands in `ReplayRecorder` |
+| `replay_save` | `{ filename?: string }` | Save HIVE-REC v2 JSON to `/tmp/hive_replays/` (safe basename matching `[a-zA-Z0-9_.-]`, max 64 chars, no `..` or slashes) |
+
+### HIVE-REC v2 Replay Format
+
+`replay_save` writes a versioned HIVE-REC v2 JSON object containing:
+- `version`: `2`
+- `mode`: `"recorded_snapshot_playback"`
+- `seed`: simulation RNG seed
+- `dt`: simulation timestep in seconds
+- `scenarioId`: active scenario identifier
+- `events`: recorded event markers (`tick`, `timestamp`, `severity`, `message`)
+- `commands`: recorded control commands (`tick`, `timestamp`, `requestId`, `command`, `payload`)
+- `frames`: recorded snapshot frames (`tick`, `timestamp`, `drones`)
 
 ## 3. Server → Client: `command_result`
 

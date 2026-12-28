@@ -3,6 +3,7 @@
 #include <fstream>
 #include <stdexcept>
 #include <algorithm>
+#include <cstddef>
 #include <iostream>
 
 using json = nlohmann::json;
@@ -49,7 +50,12 @@ void to_json(json& j, const DroneState& s) {
         {"leaderId", s.leaderId},
         {"battery", s.battery},
         {"state", s.state},
-        {"trail", s.trail}
+        {"trail", s.trail},
+        {"isAlive", s.isAlive},
+        {"motorFailed", s.motorFailed},
+        {"gpsFailed", s.gpsFailed},
+        {"sensorsFailed", s.sensorsFailed},
+        {"batteryDegradeRate", s.batteryDegradeRate}
     };
 }
 
@@ -66,6 +72,11 @@ void from_json(const json& j, DroneState& s) {
     if(j.contains("trail")) {
         j.at("trail").get_to(s.trail);
     }
+    if (j.contains("isAlive")) j.at("isAlive").get_to(s.isAlive);
+    if (j.contains("motorFailed")) j.at("motorFailed").get_to(s.motorFailed);
+    if (j.contains("gpsFailed")) j.at("gpsFailed").get_to(s.gpsFailed);
+    if (j.contains("sensorsFailed")) j.at("sensorsFailed").get_to(s.sensorsFailed);
+    if (j.contains("batteryDegradeRate")) j.at("batteryDegradeRate").get_to(s.batteryDegradeRate);
 }
 
 // Serialization helpers for ReplayFrame
@@ -83,16 +94,93 @@ void from_json(const json& j, ReplayFrame& f) {
     j.at("drones").get_to(f.drones);
 }
 
+// Serialization helpers for ReplayEventMarker
+void to_json(json& j, const ReplayEventMarker& m) {
+    j = json{
+        {"tick", m.tick},
+        {"timestamp", m.timestamp},
+        {"severity", m.severity},
+        {"message", m.message}
+    };
+}
+
+void from_json(const json& j, ReplayEventMarker& m) {
+    j.at("tick").get_to(m.tick);
+    j.at("timestamp").get_to(m.timestamp);
+    j.at("severity").get_to(m.severity);
+    j.at("message").get_to(m.message);
+}
+
+// Serialization helpers for ReplayCommandEntry
+void to_json(json& j, const ReplayCommandEntry& c) {
+    j = json{
+        {"tick", c.tick},
+        {"timestamp", c.timestamp},
+        {"requestId", c.requestId},
+        {"command", c.command},
+        {"payload", c.payload}
+    };
+}
+
+void from_json(const json& j, ReplayCommandEntry& c) {
+    j.at("tick").get_to(c.tick);
+    j.at("timestamp").get_to(c.timestamp);
+    j.at("requestId").get_to(c.requestId);
+    j.at("command").get_to(c.command);
+    j.at("payload").get_to(c.payload);
+}
+
 
 // --- ReplayRecorder ---
 
 void ReplayRecorder::recordFrame(uint64_t tick, double timestamp, const std::vector<DroneState>& states) {
+    if (m_maxFrames > 0 && m_frames.size() >= m_maxFrames) {
+        size_t evict = m_frames.size() - m_maxFrames + 1;
+        m_frames.erase(m_frames.begin(), m_frames.begin() + static_cast<std::ptrdiff_t>(evict));
+    }
     m_frames.push_back({tick, timestamp, states});
+}
+
+void ReplayRecorder::setMaxFrames(size_t maxFrames) {
+    m_maxFrames = maxFrames;
+    if (m_maxFrames > 0 && m_frames.size() > m_maxFrames) {
+        size_t evict = m_frames.size() - m_maxFrames;
+        m_frames.erase(m_frames.begin(), m_frames.begin() + static_cast<std::ptrdiff_t>(evict));
+    }
+}
+
+void ReplayRecorder::setMetadata(uint64_t seed, double dt, const std::string& scenarioId) {
+    m_seed = seed;
+    m_dt = dt;
+    m_scenarioId = scenarioId;
+}
+
+void ReplayRecorder::recordEventMarker(const ReplayEventMarker& marker) {
+    if (m_eventMarkers.size() >= MAX_EVENT_MARKERS) {
+        m_eventMarkers.erase(m_eventMarkers.begin());
+    }
+    m_eventMarkers.push_back(marker);
+}
+
+void ReplayRecorder::recordCommandInput(const ReplayCommandEntry& entry) {
+    if (m_commandLog.size() >= MAX_COMMAND_ENTRIES) {
+        m_commandLog.erase(m_commandLog.begin());
+    }
+    m_commandLog.push_back(entry);
 }
 
 bool ReplayRecorder::saveToFile(const std::string& filename) const {
     try {
-        json j = m_frames;
+        json j = json{
+            {"version", 2},
+            {"mode", "recorded_snapshot_playback"},
+            {"seed", m_seed},
+            {"dt", m_dt},
+            {"scenarioId", m_scenarioId},
+            {"events", m_eventMarkers},
+            {"commands", m_commandLog},
+            {"frames", m_frames}
+        };
         std::ofstream file(filename);
         if (!file.is_open()) return false;
         // Don't format with indents to save space since replays can be large
@@ -105,6 +193,8 @@ bool ReplayRecorder::saveToFile(const std::string& filename) const {
 
 void ReplayRecorder::clear() {
     m_frames.clear();
+    m_eventMarkers.clear();
+    m_commandLog.clear();
 }
 
 
@@ -116,8 +206,41 @@ bool ReplayReader::loadFromFile(const std::string& filename) {
         if (!file.is_open()) return false;
         json j;
         file >> j;
-        m_frames = j.get<std::vector<ReplayFrame>>();
-        return true;
+
+        if (j.is_array()) {
+            auto frames = j.get<std::vector<ReplayFrame>>();
+            m_frames = std::move(frames);
+            m_eventMarkers.clear();
+            m_commandLog.clear();
+            m_version = 1;
+            m_seed = 0;
+            m_dt = 0.0;
+            m_scenarioId.clear();
+            return true;
+        }
+
+        if (j.is_object()) {
+            if (!j.contains("version") || !j["version"].is_number_integer() || j["version"].get<int>() != 2) {
+                return false;
+            }
+            auto frames = j.at("frames").get<std::vector<ReplayFrame>>();
+            auto events = j.contains("events") ? j.at("events").get<std::vector<ReplayEventMarker>>() : std::vector<ReplayEventMarker>{};
+            auto commands = j.contains("commands") ? j.at("commands").get<std::vector<ReplayCommandEntry>>() : std::vector<ReplayCommandEntry>{};
+            uint64_t seed = j.value("seed", static_cast<uint64_t>(0));
+            double dt = j.value("dt", 0.0);
+            std::string scenarioId = j.value("scenarioId", std::string{});
+
+            m_frames = std::move(frames);
+            m_eventMarkers = std::move(events);
+            m_commandLog = std::move(commands);
+            m_version = 2;
+            m_seed = seed;
+            m_dt = dt;
+            m_scenarioId = std::move(scenarioId);
+            return true;
+        }
+
+        return false;
     } catch (...) {
         return false;
     }

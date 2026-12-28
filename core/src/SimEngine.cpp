@@ -30,7 +30,12 @@ DroneState stripTrail(const DroneState& src) {
 } // namespace
 
 SimEngine::SimEngine(const Environment& env)
-    : m_environment(env), m_metrics(std::make_shared<Metrics>()) {
+    : m_environment(env), m_coverageGrid(env.getBounds(), 40, 40), m_metrics(std::make_shared<Metrics>()) {
+}
+
+void SimEngine::setEnvironment(const Environment& env) {
+    m_environment = env;
+    m_coverageGrid.setBounds(env.getBounds());
 }
 
 void SimEngine::addAgent(std::unique_ptr<DroneAgent> agent) {
@@ -70,18 +75,20 @@ void SimEngine::tick(double dt) {
     SpatialPartition partition(60.0); // 60m baseline sensing/separation radius (HIVE_RULES.md §7)
     partition.build(allStates);
 
-    // Tick each agent
+    // Tick each agent (reuse buffers to avoid per-agent heap allocations)
+    std::vector<DroneState> peers;
+    peers.reserve(32);
     for (auto& agent : m_agents) {
-        // Exclude the agent itself from its peer list, only query nearby drones
-        std::vector<DroneState> nearby = partition.getNearbyDrones(agent->getState().position, 60.0);
-        std::vector<DroneState> peers;
-        peers.reserve(nearby.size());
-        for (const auto& state : nearby) {
-            if (state.id != agent->getState().id) {
-                peers.push_back(state);
+        peers.clear();
+        if (!m_peerBus) {
+            std::vector<DroneState> nearby = partition.getNearbyDrones(agent->getState().position, 60.0);
+            const uint32_t selfId = agent->getState().id;
+            for (auto& state : nearby) {
+                if (state.id != selfId) {
+                    peers.push_back(std::move(state));
+                }
             }
         }
-        
         agent->tick(dt, peers, m_environment);
     }
 
@@ -93,7 +100,11 @@ void SimEngine::tick(double dt) {
         std::set<std::pair<uint32_t, uint32_t>> currentCollisions;
 
         for (size_t i = 0; i < m_agents.size(); ++i) {
-            totalBattery += m_agents[i]->getState().battery;
+            const auto& st = m_agents[i]->getState();
+            totalBattery += st.battery;
+            if (st.isAlive) {
+                m_coverageGrid.markVisited(st.position);
+            }
         }
 
         // Check collisions (O(N) using SpatialPartition)
@@ -106,22 +117,16 @@ void SimEngine::tick(double dt) {
         }
         m_collidingPairs = std::move(currentCollisions);
 
+        m_metrics->setCoverageCells(
+            static_cast<uint32_t>(m_coverageGrid.getVisitedCells()),
+            static_cast<uint32_t>(m_coverageGrid.getTotalCells())
+        );
+        m_metrics->setCoveragePercentage(m_coverageGrid.getCoveragePercentage());
+
         if (!m_agents.empty()) {
             m_metrics->setAverageBattery(totalBattery / m_agents.size());
-            
-            // Basic coverage estimation: number of active drones / total possible area
-            // Since environment dimensions aren't explicitly bounding drones strictly,
-            // we will approximate coverage as 1 grid unit (100 sqm) per drone up to 100%
-            // In a real system this would map drone positions to a grid.
-            double expectedCoverageArea = m_agents.size() * 100.0; // Assume each drone covers 10x10m
-            auto bounds = m_environment.getBounds();
-            double envArea = (bounds.xMax - bounds.xMin) * (bounds.yMax - bounds.yMin);
-            double coverage = envArea > 0 ? (expectedCoverageArea / envArea) * 100.0 : 0.0;
-            if (coverage > 100.0) coverage = 100.0;
-            m_metrics->setCoveragePercentage(coverage);
         } else {
             m_metrics->setAverageBattery(0.0);
-            m_metrics->setCoveragePercentage(0.0);
         }
 
         auto tickEnd = std::chrono::high_resolution_clock::now();

@@ -65,9 +65,11 @@ private:
     struct PeerInfo {
         DroneState state;
         double lastSeenTime;
+        uint64_t lastSequence = 0;
     };
     std::vector<PeerInfo> m_peerCache;
     double m_currentTime = 0.0;
+    uint64_t m_txSequence = 0;
 };
 
 } // namespace hive

@@ -85,18 +85,34 @@ export default function App() {
   // Connect to C++ Crow bridge (ws://localhost:9002/ws) with graceful MOCK fallback
   useEffect(() => {
     const offStatus = hiveBridgeClient.onStatusChange((status) => {
-      setConnectionStatus(status);
+      setConnectionStatus((prev) => (prev === status ? prev : status));
       simulationEngine.setConnectionStatus(status);
-      setDataMode(simulationEngine.dataMode);
+      setDataMode((prev) => (prev === simulationEngine.dataMode ? prev : simulationEngine.dataMode));
     });
     const offSnapshot = hiveBridgeClient.onSnapshot((snapshot) => {
       simulationEngine.applyAuthoritativeSnapshot(snapshot);
-      setDataMode('LIVE');
-      setControls((prev) => ({
-        ...prev,
-        isRunning: snapshot.status === 'running',
-        targetDroneCount: snapshot.drones.length
-      }));
+      setDataMode((prev) => (prev === 'LIVE' ? prev : 'LIVE'));
+      setControls((prev) => {
+        const nextRunning = snapshot.status === 'running';
+        const nextCount = snapshot.drones.length;
+        const nextScenarioId =
+          snapshot.scenarioId && SCENARIO_CATALOG[snapshot.scenarioId as ScenarioId]
+            ? (snapshot.scenarioId as ScenarioId)
+            : prev.activeScenarioId;
+        if (
+          prev.isRunning === nextRunning &&
+          prev.targetDroneCount === nextCount &&
+          prev.activeScenarioId === nextScenarioId
+        ) {
+          return prev;
+        }
+        return {
+          ...prev,
+          isRunning: nextRunning,
+          targetDroneCount: nextCount,
+          activeScenarioId: nextScenarioId
+        };
+      });
     });
     const offResult = hiveBridgeClient.onCommandResult((result) => {
       if (result.status === 'rejected') {
@@ -114,29 +130,84 @@ export default function App() {
     };
   }, [showToast]);
 
-  // Sync with simulation engine on state changes and heartbeat ticks
+  // Sync with simulation engine on state changes (throttled to ~5 Hz for React UI)
   useEffect(() => {
-    const unsubscribe = simulationEngine.subscribe(() => {
+    const UI_SYNC_INTERVAL_MS = 200;
+    let lastFlushTime = 0;
+    let trailingTimer: ReturnType<typeof setTimeout> | null = null;
+    let lastScenarioId = simulationEngine.activeScenarioId;
+    let lastFaultCount = simulationEngine.activeFaults.length;
+    let lastDroneCount = simulationEngine.drones.length;
+    let lastDataMode = simulationEngine.dataMode;
+
+    const flushUiState = () => {
+      if (trailingTimer !== null) {
+        clearTimeout(trailingTimer);
+        trailingTimer = null;
+      }
+      lastFlushTime = Date.now();
+      lastScenarioId = simulationEngine.activeScenarioId;
+      lastFaultCount = simulationEngine.activeFaults.length;
+      lastDroneCount = simulationEngine.drones.length;
+      lastDataMode = simulationEngine.dataMode;
+
       setMetrics({ ...simulationEngine.getMetrics() });
       setDrones([...simulationEngine.drones]);
       setActiveFaults([...simulationEngine.activeFaults]);
       setEvents([...simulationEngine.events]);
-      setDataMode(simulationEngine.dataMode);
+      setDataMode((prev) => (prev === simulationEngine.dataMode ? prev : simulationEngine.dataMode));
       setControls((prev) => {
         if (prev.activeScenarioId !== simulationEngine.activeScenarioId) {
           return { ...prev, activeScenarioId: simulationEngine.activeScenarioId as ScenarioId };
         }
         return prev;
       });
+    };
+
+    const unsubscribe = simulationEngine.subscribe(() => {
+      if (document.hidden) return;
+
+      const hasStructuralChange =
+        simulationEngine.activeScenarioId !== lastScenarioId ||
+        simulationEngine.activeFaults.length !== lastFaultCount ||
+        simulationEngine.drones.length !== lastDroneCount ||
+        simulationEngine.dataMode !== lastDataMode;
+
+      const elapsed = Date.now() - lastFlushTime;
+      if (hasStructuralChange || elapsed >= UI_SYNC_INTERVAL_MS) {
+        flushUiState();
+      } else if (trailingTimer === null) {
+        trailingTimer = setTimeout(() => {
+          trailingTimer = null;
+          if (!document.hidden) {
+            flushUiState();
+          }
+        }, UI_SYNC_INTERVAL_MS - elapsed);
+      }
     });
 
+    const handleVisibilityChange = () => {
+      if (!document.hidden) {
+        flushUiState();
+      }
+    };
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+
     const interval = setInterval(() => {
+      if (document.hidden) return;
+      if (Date.now() - lastFlushTime < 350) return;
+      lastFlushTime = Date.now();
       setMetrics({ ...simulationEngine.getMetrics() });
     }, 400);
 
     return () => {
       unsubscribe();
       clearInterval(interval);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+      if (trailingTimer !== null) {
+        clearTimeout(trailingTimer);
+        trailingTimer = null;
+      }
     };
   }, []);
 
@@ -193,6 +264,14 @@ export default function App() {
       return next;
     });
   }, [showToast]);
+
+  const handleCameraModeChange = useCallback((mode: SimulationControlState['cameraMode']) => {
+    setControls((prev) => (prev.cameraMode === mode ? prev : { ...prev, cameraMode: mode }));
+  }, []);
+
+  const handleToggleView = useCallback((view: '3D WORLD' | 'SPLIT' | 'TACTICAL') => {
+    handleUpdateControls({ viewportView: view });
+  }, [handleUpdateControls]);
 
   const handleSelectDrone = useCallback((id: number | null) => {
     setControls((prev) => ({
@@ -314,7 +393,10 @@ export default function App() {
     return drones.find((d) => d.id === controls.selectedDroneId) || null;
   }, [drones, controls.selectedDroneId]);
 
-  const activeScenarioConfig = SCENARIO_CATALOG[controls.activeScenarioId] || SCENARIO_CATALOG['GRID-07'];
+  const activeScenarioConfig = useMemo(
+    () => SCENARIO_CATALOG[controls.activeScenarioId] || SCENARIO_CATALOG['GRID-07'],
+    [controls.activeScenarioId]
+  );
 
   return (
     <div className="flex flex-col h-screen w-screen bg-[#080D14] overflow-hidden select-none font-sans antialiased text-[#E0E8F0]">
@@ -333,7 +415,7 @@ export default function App() {
         simTimeFormatted={`${Math.floor(simulationEngine.simTimeSeconds / 60)}:${(simulationEngine.simTimeSeconds % 60).toFixed(1).padStart(4, '0')}`}
         activeScenarioName={activeScenarioConfig.code}
         llmModelName="Gemini-Flash / High Think"
-        onToggleView={(view: '3D WORLD' | 'SPLIT' | 'TACTICAL') => handleUpdateControls({ viewportView: view })}
+        onToggleView={handleToggleView}
         onOpenSettings={() => setActiveTab('settings')}
         onUpdateControls={handleUpdateControls}
         onSpawnDrones={handleSpawnSwarm}
@@ -394,7 +476,7 @@ export default function App() {
                   controls={controls}
                   onSelectDrone={handleSelectDrone}
                   className="w-full h-full"
-                  onCameraModeChange={(mode) => handleUpdateControls({ cameraMode: mode })}
+                  onCameraModeChange={handleCameraModeChange}
                   onUpdateControls={handleUpdateControls}
                 />
               </div>
@@ -439,7 +521,7 @@ export default function App() {
                     controls={controls}
                     onSelectDrone={handleSelectDrone}
                     className="w-full h-full"
-                    onCameraModeChange={(mode) => handleUpdateControls({ cameraMode: mode })}
+                    onCameraModeChange={handleCameraModeChange}
                     onUpdateControls={handleUpdateControls}
                   />
                 </div>

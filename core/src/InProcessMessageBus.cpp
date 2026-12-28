@@ -2,42 +2,56 @@
 
 namespace hive {
 
+InProcessMessageBus::InProcessMessageBus(size_t maxHistory)
+    : m_maxHistory(maxHistory) {
+}
+
 void InProcessMessageBus::send(const Message& msg) {
+    std::lock_guard<std::mutex> lock(m_mutex);
     history.push_back(msg);
+    while (history.size() > m_maxHistory) {
+        history.pop_front();
+        ++m_baseIndex;
+    }
 }
 
 std::vector<Message> InProcessMessageBus::receive(uint32_t receiverId) {
+    std::lock_guard<std::mutex> lock(m_mutex);
     std::vector<Message> result;
-    
-    // Initialize cursor for this receiver if it doesn't exist
-    if (cursors.find(receiverId) == cursors.end()) {
-        // If a new receiver joins, should they get old messages? 
-        // UDP multicast typically drops past messages. So we initialize to history.size().
-        // Wait, for testing it might be easier if they get everything since start, 
-        // but UDP semantics mean they don't get old stuff.
-        // Let's just start at 0 so tests don't have to worry about ordering of subscribe vs send,
-        // or we can start at history.size() and make sure tests call receive() once to "subscribe" first.
-        // Actually, if we start at 0, it's easier to test. But UDP drops.
-        // Let's start at 0 to keep it simple, it's just an in-process stub.
-        cursors[receiverId] = 0;
+
+    uint64_t endIndex = m_baseIndex + history.size();
+    auto it = cursors.find(receiverId);
+    uint64_t cursor = (it == cursors.end()) ? m_baseIndex : it->second;
+    if (cursor < m_baseIndex) {
+        cursor = m_baseIndex;
     }
 
-    size_t start_idx = cursors[receiverId];
-    for (size_t i = start_idx; i < history.size(); ++i) {
-        const auto& msg = history[i];
+    for (uint64_t idx = cursor; idx < endIndex; ++idx) {
+        const auto& msg = history[static_cast<size_t>(idx - m_baseIndex)];
         if (msg.senderId != receiverId) { // don't receive own messages
             result.push_back(msg);
         }
     }
 
-    cursors[receiverId] = history.size(); // Update cursor
+    cursors[receiverId] = endIndex; // Update cursor
 
     return result;
 }
 
+void InProcessMessageBus::setMaxHistory(size_t maxHistory) {
+    std::lock_guard<std::mutex> lock(m_mutex);
+    m_maxHistory = maxHistory;
+    while (history.size() > m_maxHistory) {
+        history.pop_front();
+        ++m_baseIndex;
+    }
+}
+
 void InProcessMessageBus::clear() {
+    std::lock_guard<std::mutex> lock(m_mutex);
     history.clear();
     cursors.clear();
+    m_baseIndex = 0;
 }
 
 } // namespace hive

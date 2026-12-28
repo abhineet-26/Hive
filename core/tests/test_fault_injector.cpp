@@ -64,3 +64,36 @@ TEST_F(FaultInjectorTest, AddLatency) {
     ASSERT_EQ(msgs2.size(), 1);
     EXPECT_EQ(msgs2[0].senderId, 1);
 }
+
+TEST_F(FaultInjectorTest, DuplicateAllPackets) {
+    faultInjector->setDuplicateRate(1.0);
+
+    Message msg;
+    msg.senderId = 1;
+    msg.sequence = 7;
+    msg.type = MessageType::TAG_BEACON;
+
+    faultInjector->send(msg);
+
+    auto msgs = faultInjector->receive(2);
+    ASSERT_EQ(msgs.size(), 2);
+    EXPECT_EQ(msgs[0].sequence, 7u);
+    EXPECT_EQ(msgs[1].sequence, 7u);
+}
+
+TEST_F(FaultInjectorTest, BlackoutDropsAllPacketsAndCountsLoss) {
+    auto metrics = std::make_shared<Metrics>();
+    faultInjector->setMetrics(metrics);
+    faultInjector->setBlackout(true);
+
+    Message msg;
+    msg.senderId = 1;
+    msg.type = MessageType::TAG_BEACON;
+
+    faultInjector->send(msg);
+    faultInjector->send(msg);
+
+    auto msgs = faultInjector->receive(2);
+    EXPECT_TRUE(msgs.empty());
+    EXPECT_EQ(metrics->getPacketLoss(), 2u);
+}

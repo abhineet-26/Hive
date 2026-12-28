@@ -2,8 +2,21 @@ import React, { useEffect, useRef, useState, useCallback } from 'react';
 import * as THREE from 'three';
 import { simulationEngine } from '../simulation/engine';
 import { createProceduralDrone, Drone3DComposite } from './DroneModel';
-import { createEnvironmentSystem, Environment3DSystem, getTerrainElevation, createWeatherSystem, WeatherSystem3D } from './EnvironmentScene';
-import { CameraMode, SimulationControlState, WeatherCondition } from '../types/simulation';
+import {
+  cloneAssetOrFallback,
+  disposeAssetPipeline,
+  getAssetPipelineStats,
+  getCachedAssetTemplate,
+  preloadHiveAssets,
+} from './AssetPipeline';
+import {
+  createEnvironmentSystem,
+  Environment3DSystem,
+  getTerrainElevation,
+  createWeatherSystem,
+  WeatherSystem3D,
+} from './EnvironmentScene';
+import { CameraMode, SimulationControlState } from '../types/simulation';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 
@@ -17,6 +30,28 @@ interface HardwareInfo {
   isLowEndMemory: boolean;
   forceLowFromQuery: boolean;
   isAutoLowEnd: boolean;
+}
+
+interface HiveDebugPerfSnapshot {
+  fps: number;
+  frameMs: number;
+  drawCalls: number;
+  triangles: number;
+  geometries: number;
+  textures: number;
+  qualityTier: EffectiveQualityTier;
+  assetMode: 'GLB' | 'PROC';
+  glbLoadedCount: number;
+  weatherMode?: string;
+  cameraPos: [number, number, number];
+  cameraTarget: [number, number, number];
+  droneCount: number;
+}
+
+declare global {
+  interface Window {
+    __HIVE_DEBUG_PERF?: HiveDebugPerfSnapshot;
+  }
 }
 
 function detectHardwareInfo(): HardwareInfo {
@@ -77,18 +112,40 @@ function detectHardwareInfo(): HardwareInfo {
 
 function resolveEffectiveTier(
   mode: RenderQualityMode,
-  hw: HardwareInfo
+  hw: HardwareInfo,
 ): EffectiveQualityTier {
   if (mode === 'ECO') return 'ECO';
   if (mode === 'HIGH') return 'HIGH';
   return hw.isAutoLowEnd ? 'ECO' : 'BALANCED';
 }
 
+function getDprCapForTier(tier: EffectiveQualityTier): number {
+  const raw = typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1;
+  if (tier === 'ECO') return 1.0;
+  if (tier === 'HIGH') return Math.min(raw, 1.5);
+  return Math.min(raw, 1.25);
+}
+
+function getDroneAssetSpec(id: number, isLeader: boolean): { assetId: string; span: number } {
+  if (id === 1 || isLeader) {
+    return { assetId: 'hive_drone_leader', span: 5.8 };
+  }
+  if (id % 5 === 0) {
+    return { assetId: 'hive_drone_heavy', span: 6.4 };
+  }
+  return { assetId: 'hive_drone_scout', span: 4.8 };
+}
+
 const QUALITY_OPTIONS: ReadonlyArray<{ mode: RenderQualityMode; label: string; ariaLabel: string }> = [
   { mode: 'ECO', label: 'ECO', ariaLabel: 'Switch WebGL render quality to ECO (low power, no shadows)' },
   { mode: 'AUTO', label: 'AUTO', ariaLabel: 'Switch WebGL render quality to AUTO (hardware adaptive)' },
-  { mode: 'HIGH', label: 'HIGH', ariaLabel: 'Switch WebGL render quality to HIGH (full resolution and shadows)' },
+  { mode: 'HIGH', label: 'HIGH', ariaLabel: 'Switch WebGL render quality to HIGH (sharp resolution and shadows)' },
 ];
+
+// Default close-up tactical camera framing Central Park, surrounding towers, and drone swarm
+const DEFAULT_CAM_POS = new THREE.Vector3(95, 78, 115);
+const DEFAULT_CAM_TARGET = new THREE.Vector3(10, 26, 5);
+const WORLD_UP = new THREE.Vector3(0, 1, 0);
 
 interface ThreeCanvasProps {
   controls: SimulationControlState;
@@ -103,11 +160,19 @@ export const ThreeCanvas: React.FC<ThreeCanvasProps> = ({
   onSelectDrone,
   className = '',
   onCameraModeChange,
-  onUpdateControls
+  onUpdateControls,
 }) => {
   const containerRef = useRef<HTMLDivElement>(null);
+
+  // Store callbacks & controls in refs so the main WebGL setup effect mounts EXACTLY ONCE
   const controlsRef = useRef(controls);
   controlsRef.current = controls;
+  const onSelectDroneRef = useRef(onSelectDrone);
+  onSelectDroneRef.current = onSelectDrone;
+  const onCameraModeChangeRef = useRef(onCameraModeChange);
+  onCameraModeChangeRef.current = onCameraModeChange;
+  const onUpdateControlsRef = useRef(onUpdateControls);
+  onUpdateControlsRef.current = onUpdateControls;
 
   // Scene references
   const sceneRef = useRef<THREE.Scene | null>(null);
@@ -121,8 +186,9 @@ export const ThreeCanvas: React.FC<ThreeCanvasProps> = ({
   const fillLightRef = useRef<THREE.DirectionalLight | null>(null);
   const pmremGeneratorRef = useRef<THREE.PMREMGenerator | null>(null);
   const envRenderTargetRef = useRef<THREE.WebGLRenderTarget | null>(null);
+  const orbitControlsRef = useRef<OrbitControls | null>(null);
 
-  // Adaptive render quality & WebGL resilience state
+  // Hardware & adaptive quality state
   const hardwareInfoRef = useRef<HardwareInfo | null>(null);
   const getHardwareInfo = () => {
     if (!hardwareInfoRef.current) {
@@ -132,82 +198,129 @@ export const ThreeCanvas: React.FC<ThreeCanvasProps> = ({
   };
 
   const [qualityMode, setQualityMode] = useState<RenderQualityMode>(() =>
-    getHardwareInfo().forceLowFromQuery ? 'ECO' : 'AUTO'
+    getHardwareInfo().forceLowFromQuery ? 'ECO' : 'AUTO',
   );
+  const [useGlbAssets, setUseGlbAssets] = useState<boolean>(() => !getHardwareInfo().forceLowFromQuery);
+  const useGlbAssetsRef = useRef(useGlbAssets);
+  useGlbAssetsRef.current = useGlbAssets;
+
+  const [glbLoadedCount, setGlbLoadedCount] = useState<number>(0);
+  const glbLoadedCountRef = useRef(0);
+  glbLoadedCountRef.current = glbLoadedCount;
+
   const [effectiveTier, setEffectiveTier] = useState<EffectiveQualityTier>(() =>
     resolveEffectiveTier(
       getHardwareInfo().forceLowFromQuery ? 'ECO' : 'AUTO',
-      getHardwareInfo()
-    )
+      getHardwareInfo(),
+    ),
   );
   const effectiveTierRef = useRef<EffectiveQualityTier>(effectiveTier);
+  effectiveTierRef.current = effectiveTier;
+
   const applyQualityRef = useRef<((tier: EffectiveQualityTier) => void) | null>(null);
+  const isMountedRef = useRef<boolean>(true);
   const isContextLostRef = useRef(false);
   const [isContextLost, setIsContextLost] = useState(false);
   const [webglError, setWebglError] = useState<string | null>(null);
-
-  // OrbitControls reference for Free View mode
-  const orbitControlsRef = useRef<OrbitControls | null>(null);
-
-  // Quick view state for camera HUD and collapsible controls
-  const [activeQuickView, setActiveQuickView] = useState<CameraMode>(controls.cameraMode || 'FREE_VIEW');
-  const [isCameraBarCollapsed, setIsCameraBarCollapsed] = useState(false);
-  const [nearMissCount, setNearMissCount] = useState<number>(0);
-
-  // Camera damping state (spherical coordinates relative to target)
-  const cameraTargetRef = useRef(new THREE.Vector3(0, 50, 0));
-  const targetLookAtRef = useRef(new THREE.Vector3(0, 50, 0));
-  const cameraRadiusRef = useRef(380);
-  const targetRadiusRef = useRef(380);
-  const cameraAzimuthRef = useRef(0.7);
-  const targetAzimuthRef = useRef(0.7);
-  const cameraPolarRef = useRef(1.1);
-  const targetPolarRef = useRef(1.1);
+  const [, setActiveQuickView] = useState<CameraMode>(controls.cameraMode || 'FREE_VIEW');
 
   const activeModeRef = useRef<CameraMode>(controls.cameraMode || 'FREE_VIEW');
   const pointerDownPos = useRef({ x: 0, y: 0 });
-  const keysPressed = useRef<{ [key: string]: boolean }>({});
+  const keysPressed = useRef<Record<string, boolean>>({});
+  const forceShadowUpdateRef = useRef(true);
+  const lastAppliedGlbStateRef = useRef<{ allowGlb: boolean; count: number }>({ allowGlb: false, count: 0 });
 
-  // Sync external cameraMode updates from parent / OverviewView
+  const syncDroneGlbVisual = useCallback((d3D: Drone3DComposite, id: number, isLeader: boolean, allowGlb: boolean) => {
+    if (!allowGlb) {
+      if (d3D.currentAssetSource !== 'procedural') {
+        d3D.swapVisualModel(null);
+      }
+      return;
+    }
+
+    const spec = getDroneAssetSpec(id, isLeader);
+    if (d3D.currentAssetSource === 'glb' && d3D.currentAssetId === spec.assetId) {
+      return;
+    }
+    if (!getCachedAssetTemplate(spec.assetId)) {
+      if (d3D.currentAssetSource !== 'procedural') {
+        d3D.swapVisualModel(null);
+      }
+      return;
+    }
+
+    const clone = cloneAssetOrFallback(spec.assetId, () => new THREE.Group(), {
+      useGlb: true,
+      desiredSpanMeters: spec.span,
+    });
+    if (clone.userData?.assetSource === 'glb') {
+      d3D.swapVisualModel(clone, spec.assetId);
+    }
+  }, []);
+
+  // Sync external cameraMode updates from parent (never resets camera target)
   useEffect(() => {
-    if (controls.cameraMode) {
+    if (controls.cameraMode && controls.cameraMode !== activeModeRef.current) {
       activeModeRef.current = controls.cameraMode;
       setActiveQuickView(controls.cameraMode);
     }
   }, [controls.cameraMode]);
 
-  // Explicitly trigger 3D scene rebuild and geometry buffer reset when activeScenarioId changes
+  // ONLY rebuild terrain/environment when activeScenarioId actually changes!
   useEffect(() => {
     const scId = controls.activeScenarioId;
     if (!scId) return;
+    const envSystem = envSystemRef.current;
+    if (!envSystem) return;
+    if (envSystem.group.userData.scenarioId === scId) return;
 
-    if (simulationEngine.activeScenarioId !== scId) {
+    if (simulationEngine.dataMode !== 'LIVE' && simulationEngine.activeScenarioId !== scId) {
       simulationEngine.initScenario(scId);
     }
 
-    if (envSystemRef.current) {
-      envSystemRef.current.rebuildEnvironment(scId, simulationEngine.obstacles);
-      envSystemRef.current.group.userData.scenarioId = scId;
-      // Clear flight trails from previous coordinates so they don't streak across the new corridor
-      envSystemRef.current.updateTrails([], false);
-    }
+    envSystem.rebuildEnvironment(scId, simulationEngine.obstacles);
+    envSystem.group.userData.scenarioId = scId;
+    envSystem.updateTrails([], false);
 
-    // Keep camera elevation & lookAt target above ground profile
-    const groundElev = scId === 'VAL-B9' ? 62 : 24;
-    targetLookAtRef.current.y = Math.max(groundElev, targetLookAtRef.current.y);
-    cameraTargetRef.current.y = Math.max(groundElev, cameraTargetRef.current.y);
+    // Keep target Y safely above terrain floor without yanking user's zoom or pan
+    const groundElev = scId === 'VAL-B9' ? 62 : 20;
     if (orbitControlsRef.current) {
-      orbitControlsRef.current.target.y = Math.max(groundElev, orbitControlsRef.current.target.y);
+      if (orbitControlsRef.current.target.y < groundElev) {
+        orbitControlsRef.current.target.y = groundElev;
+      }
       orbitControlsRef.current.update();
     }
 
-    // Immediately trigger a render tick if WebGL context and scene are ready
+    forceShadowUpdateRef.current = true;
     if (rendererRef.current && sceneRef.current && cameraRef.current && !isContextLostRef.current) {
-      rendererRef.current.render(sceneRef.current, cameraRef.current);
+      rendererRef.current.shadowMap.needsUpdate = true;
     }
   }, [controls.activeScenarioId]);
 
-  // Apply live render quality changes without rebuilding the WebGL context or resetting the camera
+  // Swap GLB/procedural props and drone models WITHOUT rebuilding terrain or resetting camera
+  useEffect(() => {
+    const allowGlb = useGlbAssets && effectiveTier !== 'ECO' && glbLoadedCount > 0;
+    const prev = lastAppliedGlbStateRef.current;
+    if (prev.allowGlb === allowGlb && prev.count === glbLoadedCount) {
+      return;
+    }
+    lastAppliedGlbStateRef.current = { allowGlb, count: glbLoadedCount };
+
+    envSystemRef.current?.updateGlbAssets(allowGlb);
+    weatherSystemRef.current?.updateGlbAssets(allowGlb);
+
+    const leaderId = simulationEngine.currentLeaderId;
+    drones3DMap.current.forEach((d3D, id) => {
+      syncDroneGlbVisual(d3D, id, id === leaderId, allowGlb);
+    });
+
+    forceShadowUpdateRef.current = true;
+    if (rendererRef.current && !isContextLostRef.current) {
+      rendererRef.current.shadowMap.needsUpdate = true;
+    }
+  }, [useGlbAssets, glbLoadedCount, effectiveTier, syncDroneGlbVisual]);
+
+  // Apply render quality changes live without recreating WebGLRenderer
   useEffect(() => {
     const tier = resolveEffectiveTier(qualityMode, getHardwareInfo());
     effectiveTierRef.current = tier;
@@ -215,103 +328,19 @@ export const ThreeCanvas: React.FC<ThreeCanvasProps> = ({
     if (!isContextLostRef.current && applyQualityRef.current) {
       applyQualityRef.current(tier);
     }
+    forceShadowUpdateRef.current = true;
   }, [qualityMode]);
 
-  // Transition to specific camera viewpoint smoothly
+  // Camera preset helper (kept safe — FREE_VIEW never jerks the user's current view)
   const handleSelectQuickView = useCallback((mode: CameraMode) => {
     setActiveQuickView(mode);
     activeModeRef.current = mode;
-    if (onCameraModeChange) {
-      onCameraModeChange(mode);
-    }
-    if (onUpdateControls) {
-      onUpdateControls({ cameraMode: mode });
-    }
+    onCameraModeChangeRef.current?.(mode);
+    onUpdateControlsRef.current?.({ cameraMode: mode });
+  }, []);
+  void handleSelectQuickView;
 
-    const leader = simulationEngine.drones.find((d) => d.id === simulationEngine.currentLeaderId && !d.isFaulted)
-      || simulationEngine.drones[0];
-
-    const selectedId = controlsRef.current.selectedDroneId;
-    const selected = selectedId ? simulationEngine.drones.find((d) => d.id === selectedId) : null;
-    const targetDrone = selected || leader;
-
-    // Calculate centroid of active drones
-    const activeDrones = simulationEngine.drones.filter((d) => !d.isFaulted);
-    const meanPos = activeDrones.reduce(
-      (acc, d) => ({ x: acc.x + d.position.x, y: acc.y + d.position.y, z: acc.z + d.position.z }),
-      { x: 0, y: 0, z: 0 }
-    );
-    const count = Math.max(1, activeDrones.length);
-    const centroid = new THREE.Vector3(meanPos.x / count, meanPos.y / count, meanPos.z / count);
-
-    switch (mode) {
-      case 'TOP_DOWN':
-        // Straight top-down view centered on the swarm centroid
-        targetPolarRef.current = 0.05; // ~3 degrees from zenith
-        targetRadiusRef.current = 460;
-        targetLookAtRef.current.set(centroid.x, Math.max(20, centroid.y), centroid.z);
-        break;
-
-      case 'FOLLOW_LEADER':
-        // Close tactical track on leader drone
-        if (leader) {
-          targetLookAtRef.current.set(leader.position.x, leader.position.y, leader.position.z);
-          targetRadiusRef.current = 95;
-          targetPolarRef.current = 1.15;
-          targetAzimuthRef.current = leader.heading + Math.PI;
-        }
-        break;
-
-      case 'SIDE_PROFILE':
-        // Horizontal horizon profile for inspecting vertical separation & flight levels
-        targetPolarRef.current = 1.54; // 88° elevation (nearly horizontal)
-        targetAzimuthRef.current = 0.0;
-        targetRadiusRef.current = 340;
-        targetLookAtRef.current.set(centroid.x, centroid.y || 65, centroid.z);
-        break;
-
-      case 'ISOMETRIC':
-        // Classic 45° bird's eye tactical isometric perspective
-        targetPolarRef.current = 0.95; // ~55°
-        targetAzimuthRef.current = Math.PI / 4; // 45°
-        targetRadiusRef.current = 380;
-        targetLookAtRef.current.set(centroid.x, centroid.y || 50, centroid.z);
-        break;
-
-      case 'FREE_VIEW':
-        // Full free exploration camera view with OrbitControls
-        targetPolarRef.current = 1.15;
-        targetRadiusRef.current = 240;
-        targetLookAtRef.current.set(centroid.x, Math.max(30, centroid.y), centroid.z);
-        if (orbitControlsRef.current) {
-          orbitControlsRef.current.target.set(centroid.x, Math.max(30, centroid.y), centroid.z);
-        }
-        break;
-
-      case 'CHASE_CAM':
-        // Chase camera positioned directly behind drone forward vector
-        if (targetDrone) {
-          targetLookAtRef.current.set(targetDrone.position.x, targetDrone.position.y, targetDrone.position.z);
-          targetRadiusRef.current = 45;
-          targetPolarRef.current = 1.32;
-          targetAzimuthRef.current = targetDrone.heading + Math.PI;
-        }
-        break;
-
-      case 'FOLLOW_SELECTED':
-        if (selected) {
-          targetLookAtRef.current.set(selected.position.x, selected.position.y, selected.position.z);
-          targetRadiusRef.current = 75;
-          targetPolarRef.current = 1.20;
-        }
-        break;
-
-      case 'ORBIT_FREE':
-      default:
-        break;
-    }
-  }, [onCameraModeChange, onUpdateControls]);
-
+  // Main WebGL setup — EMPTY dependency array guarantees mount EXACTLY ONCE!
   useEffect(() => {
     const container = containerRef.current;
     if (!container) return;
@@ -322,17 +351,17 @@ export const ThreeCanvas: React.FC<ThreeCanvasProps> = ({
     // 1. Scene & Atmosphere
     const scene = new THREE.Scene();
     sceneRef.current = scene;
-    scene.background = new THREE.Color(0x0e141c);
-    scene.fog = new THREE.FogExp2(0x0e141c, 0.0018);
+    scene.background = new THREE.Color(0x132031);
+    scene.fog = new THREE.FogExp2(0x152334, 0.0011);
 
-    // 2. Camera
+    // 2. PerspectiveCamera with tight near/far ratio (2..2200) for crisp depth precision (eliminates distant z-fighting)
     const width = container.clientWidth || window.innerWidth;
     const height = container.clientHeight || window.innerHeight;
-    const camera = new THREE.PerspectiveCamera(45, width / height, 1, 3500);
+    const camera = new THREE.PerspectiveCamera(48, width / height, 2, 2200);
     cameraRef.current = camera;
-    camera.position.set(220, 260, 320);
+    camera.position.copy(DEFAULT_CAM_POS);
 
-    // 3. Renderer with low-power preference in ECO and graceful fallback if creation throws
+    // 3. Renderer
     let renderer: THREE.WebGLRenderer | null = null;
     const preferredPower: WebGLPowerPreference =
       initialTier === 'ECO' ? 'low-power' : 'high-performance';
@@ -362,26 +391,29 @@ export const ThreeCanvas: React.FC<ThreeCanvasProps> = ({
     setWebglError(null);
     rendererRef.current = renderer;
     renderer.setSize(width, height);
-    renderer.setPixelRatio(initialTier === 'ECO' ? 1 : Math.min(window.devicePixelRatio || 1, 2));
+    renderer.setPixelRatio(getDprCapForTier(initialTier));
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.15;
+    renderer.toneMappingExposure = 1.22;
     renderer.shadowMap.enabled = initialTier !== 'ECO';
-    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.shadowMap.type = THREE.PCFShadowMap;
+    renderer.shadowMap.autoUpdate = false; // Manual shadow throttling cuts GPU heat dramatically!
+    renderer.shadowMap.needsUpdate = true;
 
     container.appendChild(renderer.domElement);
 
-    // 3b. OrbitControls Initialization for Free View Camera Mode
+    // 3b. OrbitControls
     const orbitControls = new OrbitControls(camera, renderer.domElement);
+    orbitControls.target.copy(DEFAULT_CAM_TARGET);
     orbitControls.enableDamping = true;
-    orbitControls.dampingFactor = 0.05;
+    orbitControls.dampingFactor = 0.08;
     orbitControls.screenSpacePanning = true;
-    orbitControls.minDistance = 5;
-    orbitControls.maxDistance = 1600;
-    orbitControls.minPolarAngle = 0.05; // Prevent zenith singularity and NaN lookAt vectors
-    orbitControls.maxPolarAngle = Math.PI / 2 - 0.01; // Avoid underground camera inversion
-    orbitControls.rotateSpeed = 0.9;
-    orbitControls.zoomSpeed = 1.2;
+    orbitControls.minDistance = 6;
+    orbitControls.maxDistance = 950;
+    orbitControls.minPolarAngle = 0.08;
+    orbitControls.maxPolarAngle = Math.PI / 2 - 0.04;
+    orbitControls.rotateSpeed = 0.85;
+    orbitControls.zoomSpeed = 1.15;
     orbitControls.panSpeed = 1.0;
     orbitControls.mouseButtons = {
       LEFT: THREE.MOUSE.ROTATE,
@@ -392,59 +424,57 @@ export const ThreeCanvas: React.FC<ThreeCanvasProps> = ({
       ONE: THREE.TOUCH.ROTATE,
       TWO: THREE.TOUCH.DOLLY_PAN,
     };
+    orbitControls.update();
     renderer.domElement.style.touchAction = 'none';
     orbitControlsRef.current = orbitControls;
 
-    // When the user starts manipulating the view with OrbitControls, immediately switch to FREE_VIEW
+    // Only notify parent when leaving a preset mode into FREE_VIEW
     orbitControls.addEventListener('start', () => {
       if (activeModeRef.current !== 'FREE_VIEW') {
         activeModeRef.current = 'FREE_VIEW';
         setActiveQuickView('FREE_VIEW');
-        if (onCameraModeChange) onCameraModeChange('FREE_VIEW');
-        if (onUpdateControls) onUpdateControls({ cameraMode: 'FREE_VIEW' });
+        onCameraModeChangeRef.current?.('FREE_VIEW');
+        onUpdateControlsRef.current?.({ cameraMode: 'FREE_VIEW' });
       }
     });
 
-    // 4. Studio PBR Lighting Rig
-    const ambientLight = new THREE.HemisphereLight(0x8ad2ff, 0x151f2d, initialTier === 'ECO' ? 1.2 : 0.85);
+    // 4. Balanced Dusk-Daylight Studio PBR Lighting Rig (no pitch-black buildings!)
+    const ambientLight = new THREE.HemisphereLight(0xa6dcff, 0x2f4358, initialTier === 'ECO' ? 1.4 : 1.15);
     ambientLightRef.current = ambientLight;
     scene.add(ambientLight);
 
     const initialShadowSize = initialTier === 'HIGH' ? 2048 : 1024;
-    const sunLight = new THREE.DirectionalLight(0xfffaed, 2.3);
+    const sunLight = new THREE.DirectionalLight(0xfff6e5, 2.4);
     sunLight.name = 'realtime_shadow_sun';
-    sunLight.position.set(220, 360, 200);
+    sunLight.position.set(200, 320, 160);
     sunLight.castShadow = initialTier !== 'ECO';
     sunLight.shadow.mapSize.width = initialShadowSize;
     sunLight.shadow.mapSize.height = initialShadowSize;
-    sunLight.shadow.camera.near = 10;
-    sunLight.shadow.camera.far = 950;
-    const d = 300;
-    sunLight.shadow.camera.left = -d;
-    sunLight.shadow.camera.right = d;
-    sunLight.shadow.camera.top = d;
-    sunLight.shadow.camera.bottom = -d;
-    sunLight.shadow.bias = -0.0004;
-    sunLight.shadow.normalBias = 0.025;
+    sunLight.shadow.camera.near = 20;
+    sunLight.shadow.camera.far = 900;
+    const shadowBound = 240;
+    sunLight.shadow.camera.left = -shadowBound;
+    sunLight.shadow.camera.right = shadowBound;
+    sunLight.shadow.camera.top = shadowBound;
+    sunLight.shadow.camera.bottom = -shadowBound;
+    sunLight.shadow.bias = -0.0005;
+    sunLight.shadow.normalBias = 0.04;
     sunLightRef.current = sunLight;
     scene.add(sunLight);
     scene.add(sunLight.target);
 
-    const fillLight = new THREE.DirectionalLight(0x45b9f4, initialTier === 'ECO' ? 0.9 : 0.7);
+    const fillLight = new THREE.DirectionalLight(0x74beff, initialTier === 'ECO' ? 1.05 : 0.95);
     fillLight.position.set(-200, 180, -200);
     fillLightRef.current = fillLight;
     scene.add(fillLight);
 
-    // Helper to apply ECO / BALANCED / HIGH quality settings live without recreating WebGLRenderer
     const activeRenderer = renderer;
     const applyQualityTier = (tier: EffectiveQualityTier) => {
       if (!activeRenderer || isContextLostRef.current) return;
-
       const isEco = tier === 'ECO';
-      const targetPixelRatio = isEco ? 1 : Math.min(window.devicePixelRatio || 1, 2);
       const w = container.clientWidth || window.innerWidth;
       const h = container.clientHeight || window.innerHeight;
-      activeRenderer.setPixelRatio(targetPixelRatio);
+      activeRenderer.setPixelRatio(getDprCapForTier(tier));
       if (w > 0 && h > 0) {
         activeRenderer.setSize(w, h);
       }
@@ -461,16 +491,16 @@ export const ThreeCanvas: React.FC<ThreeCanvasProps> = ({
         }
       }
       activeRenderer.shadowMap.needsUpdate = true;
+      forceShadowUpdateRef.current = true;
 
       if (isEco) {
-        // Skip heavy RoomEnvironment PMREM generation on software GL / ECO tier
         scene.environment = null;
         if (envRenderTargetRef.current) {
           envRenderTargetRef.current.dispose();
           envRenderTargetRef.current = null;
         }
-        ambientLight.intensity = 1.2;
-        fillLight.intensity = 0.9;
+        ambientLight.intensity = 1.4;
+        fillLight.intensity = 1.05;
       } else {
         if (!envRenderTargetRef.current) {
           try {
@@ -482,17 +512,16 @@ export const ThreeCanvas: React.FC<ThreeCanvasProps> = ({
             roomEnv.dispose();
             envRenderTargetRef.current = rt;
           } catch {
-            // Gracefully fall back to direct lighting if PMREM fails on constrained GPUs
             scene.environment = null;
           }
         }
         if (envRenderTargetRef.current) {
           scene.environment = envRenderTargetRef.current.texture;
-          ambientLight.intensity = 0.85;
-          fillLight.intensity = 0.7;
+          ambientLight.intensity = 1.15;
+          fillLight.intensity = 0.95;
         } else {
-          ambientLight.intensity = 1.2;
-          fillLight.intensity = 0.9;
+          ambientLight.intensity = 1.4;
+          fillLight.intensity = 1.05;
         }
       }
     };
@@ -500,22 +529,20 @@ export const ThreeCanvas: React.FC<ThreeCanvasProps> = ({
     applyQualityRef.current = applyQualityTier;
     applyQualityTier(initialTier);
 
-    // 5. Build Environment System
+    // 5. Environment & Weather Systems
     const envSystem = createEnvironmentSystem(simulationEngine.activeScenarioId, simulationEngine.obstacles);
     envSystemRef.current = envSystem;
     scene.add(envSystem.group);
 
-    // 5b. Build Dynamic Weather Layer (Rain streaks, ground mist, wetness reflections)
     const weatherSys = createWeatherSystem();
     weatherSystemRef.current = weatherSys;
     scene.add(weatherSys.group);
 
-    // 6. Build Drones Group
+    // 6. Drones Group
     const dronesGroup = new THREE.Group();
     dronesGroup.name = 'drones_group';
     scene.add(dronesGroup);
 
-    // Drop line for selected drone
     const dropLineGeo = new THREE.BufferGeometry();
     dropLineGeo.setAttribute('position', new THREE.BufferAttribute(new Float32Array([0, 0, 0, 0, 0, 0]), 3));
     const dropLineMat = new THREE.LineDashedMaterial({
@@ -529,7 +556,6 @@ export const ThreeCanvas: React.FC<ThreeCanvasProps> = ({
     dropLineMesh.visible = false;
     scene.add(dropLineMesh);
 
-    // Dynamic Proximity Conflict Lines between encroaching drones
     const maxConflictLines = 64;
     const conflictPositions = new Float32Array(maxConflictLines * 6);
     const conflictGeo = new THREE.BufferGeometry();
@@ -538,25 +564,54 @@ export const ThreeCanvas: React.FC<ThreeCanvasProps> = ({
       color: 0xf06b72,
       transparent: true,
       opacity: 0.95,
-      linewidth: 2,
     });
     const conflictLinesMesh = new THREE.LineSegments(conflictGeo, conflictMat);
     scene.add(conflictLinesMesh);
 
-    // Populate Drones
+    let isDisposed = false;
+    isMountedRef.current = true;
+
     const populateDrones = () => {
-      drones3DMap.current.forEach((d) => dronesGroup.remove(d.group));
-      drones3DMap.current.clear();
+      // Remove/dispose drones no longer present
+      const validIds = new Set(simulationEngine.drones.map((d) => d.id));
+      drones3DMap.current.forEach((d3D, id) => {
+        if (!validIds.has(id)) {
+          dronesGroup.remove(d3D.group);
+          d3D.dispose();
+          drones3DMap.current.delete(id);
+        }
+      });
+
+      const allowGlb = useGlbAssetsRef.current && effectiveTierRef.current !== 'ECO' && glbLoadedCountRef.current > 0;
+      const leaderId = simulationEngine.currentLeaderId;
 
       simulationEngine.drones.forEach((d) => {
-        const drone3D = createProceduralDrone(d.id);
-        drones3DMap.current.set(d.id, drone3D);
-        dronesGroup.add(drone3D.group);
+        if (!drones3DMap.current.has(d.id)) {
+          const drone3D = createProceduralDrone(d.id);
+          drones3DMap.current.set(d.id, drone3D);
+          dronesGroup.add(drone3D.group);
+          if (allowGlb) {
+            syncDroneGlbVisual(drone3D, d.id, d.id === leaderId, true);
+          }
+        }
       });
     };
     populateDrones();
 
-    // 7. Raycasting for Drone Selection on genuine clicks (< 6px movement)
+    // Start parallel GLB preload — update UI & upgrade scene ONCE when settled (zero flicker!)
+    if (useGlbAssetsRef.current && initialTier !== 'ECO') {
+      void preloadHiveAssets({
+        enabled: true,
+        onStatus: (stats) => {
+          if (isDisposed || !isMountedRef.current) return;
+          if (stats.status === 'ready' || stats.status === 'fallback' || stats.status === 'error') {
+            setGlbLoadedCount(stats.loadedCount);
+          }
+        },
+      });
+    }
+
+    // 7. Raycasting for drone clicks
     const raycaster = new THREE.Raycaster();
     const mouse = new THREE.Vector2();
 
@@ -568,7 +623,7 @@ export const ThreeCanvas: React.FC<ThreeCanvasProps> = ({
       const dx = Math.abs(e.clientX - pointerDownPos.current.x);
       const dy = Math.abs(e.clientY - pointerDownPos.current.y);
       if (dx < 6 && dy < 6 && e.button === 0) {
-        const rect = renderer.domElement.getBoundingClientRect();
+        const rect = activeRenderer.domElement.getBoundingClientRect();
         mouse.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
         mouse.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
 
@@ -578,7 +633,7 @@ export const ThreeCanvas: React.FC<ThreeCanvasProps> = ({
           let curr: THREE.Object3D | null = intersects[0].object;
           while (curr && curr !== dronesGroup) {
             if (curr.userData && curr.userData.droneId) {
-              onSelectDrone(curr.userData.droneId);
+              onSelectDroneRef.current(curr.userData.droneId);
               break;
             }
             curr = curr.parent;
@@ -589,18 +644,18 @@ export const ThreeCanvas: React.FC<ThreeCanvasProps> = ({
 
     const onContextMenu = (e: MouseEvent) => e.preventDefault();
 
-    // 7b. Keyboard Navigation Listeners for Free View 6-DOF Flight
     const onKeyDown = (e: KeyboardEvent) => {
-      if ((e.target as HTMLElement)?.tagName === 'INPUT' || (e.target as HTMLElement)?.tagName === 'TEXTAREA') return;
+      const tag = (e.target as HTMLElement)?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA') return;
       keysPressed.current[e.key.toLowerCase()] = true;
     };
     const onKeyUp = (e: KeyboardEvent) => {
       keysPressed.current[e.key.toLowerCase()] = false;
     };
 
-    renderer.domElement.addEventListener('pointerdown', onPointerDown);
-    renderer.domElement.addEventListener('pointerup', onPointerUp);
-    renderer.domElement.addEventListener('contextmenu', onContextMenu);
+    activeRenderer.domElement.addEventListener('pointerdown', onPointerDown);
+    activeRenderer.domElement.addEventListener('pointerup', onPointerUp);
+    activeRenderer.domElement.addEventListener('contextmenu', onContextMenu);
     window.addEventListener('keydown', onKeyDown);
     window.addEventListener('keyup', onKeyUp);
 
@@ -612,21 +667,41 @@ export const ThreeCanvas: React.FC<ThreeCanvasProps> = ({
       if (w <= 0 || h <= 0) return;
       camera.aspect = w / h;
       camera.updateProjectionMatrix();
-      activeRenderer.setPixelRatio(
-        effectiveTierRef.current === 'ECO' ? 1 : Math.min(window.devicePixelRatio || 1, 2)
-      );
+      activeRenderer.setPixelRatio(getDprCapForTier(effectiveTierRef.current));
       activeRenderer.setSize(w, h);
     };
     window.addEventListener('resize', handleResize);
 
-    // 9. Main Animation / Simulation Render Loop & WebGL Context-Loss Resilience
+    // Pre-allocated scratch vectors for zero GC pressure in rAF loop
+    const scratchCentroid = new THREE.Vector3();
+    const scratchForward = new THREE.Vector3();
+    const scratchRight = new THREE.Vector3();
+    const scratchDeltaMove = new THREE.Vector3();
+    const scratchTargetLookAt = new THREE.Vector3();
+    const scratchTargetCamPos = new THREE.Vector3();
+
     let animId: number | null = null;
-    let isDisposed = false;
     let lastTime = performance.now();
-    let telemetryThrottleTimer = 0;
-    let frameCount = -1;
+    let frameIndex = 0;
+    let ecoSkipToggle = false;
     let prevShowLinks = controlsRef.current.showLinks;
     let prevShowTrails = controlsRef.current.showTrails;
+    let lastSnappedSunX = Number.NaN;
+    let lastSnappedSunZ = Number.NaN;
+    let lastObservedLeaderId = simulationEngine.currentLeaderId;
+
+    // Perf telemetry accumulators (published every 500ms to window.__HIVE_DEBUG_PERF)
+    let perfWindowStart = lastTime;
+    let perfFrames = 0;
+    let perfMsAccum = 0;
+
+    // Pause CPU/GPU work when browser tab is hidden
+    const onVisibilityChange = () => {
+      if (!document.hidden) {
+        lastTime = performance.now();
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibilityChange);
 
     const loop = (time: number) => {
       if (isDisposed || isContextLostRef.current) {
@@ -634,63 +709,77 @@ export const ThreeCanvas: React.FC<ThreeCanvasProps> = ({
         return;
       }
       animId = requestAnimationFrame(loop);
+
+      if (document.hidden) {
+        lastTime = time;
+        return;
+      }
+
+      // Cap ECO mode to ~30fps on low-spec laptops to keep thermals cool
+      if (effectiveTierRef.current === 'ECO') {
+        ecoSkipToggle = !ecoSkipToggle;
+        if (ecoSkipToggle) return;
+      }
+
+      const frameStart = performance.now();
       const dt = Math.min(0.05, Math.max(0.0, (time - lastTime) / 1000));
       lastTime = time;
+      frameIndex++;
 
-      // Advance simulation physics tick
       simulationEngine.step(dt);
 
-      // Check if drones were added
       if (simulationEngine.drones.length !== drones3DMap.current.size) {
         populateDrones();
       }
 
       const currentControls = controlsRef.current;
 
-      // Check if scenario changed via controls or engine (only in MOCK mode; LIVE follows authoritative C++ snapshots)
-      if (simulationEngine.dataMode !== 'LIVE' && currentControls.activeScenarioId && currentControls.activeScenarioId !== simulationEngine.activeScenarioId) {
+      if (
+        simulationEngine.dataMode !== 'LIVE' &&
+        currentControls.activeScenarioId &&
+        currentControls.activeScenarioId !== simulationEngine.activeScenarioId
+      ) {
         simulationEngine.initScenario(currentControls.activeScenarioId);
       }
 
-      if (simulationEngine.activeScenarioId !== envSystemRef.current?.group.userData.scenarioId) {
+      if (simulationEngine.activeScenarioId !== envSystem.group.userData.scenarioId) {
         envSystem.rebuildEnvironment(simulationEngine.activeScenarioId, simulationEngine.obstacles);
         envSystem.group.userData.scenarioId = simulationEngine.activeScenarioId;
+        forceShadowUpdateRef.current = true;
       }
-      const activeWeather = currentControls.weather || 'clear';
 
-      // Dynamic Weather Layer Update (Rain particle physics, ground mist, wetness reflections, atmospheric lerp)
-      weatherSystemRef.current?.update(
+      weatherSys.update(
         dt,
-        activeWeather,
+        currentControls.weather || 'clear',
         camera.position,
         scene,
         sunLightRef.current || undefined,
         ambientLightRef.current || undefined,
-        envSystemRef.current?.terrainMat
+        envSystem.terrainMat,
+        effectiveTierRef.current === 'ECO' ? 1.4 : undefined,
       );
+
       const selectedId = currentControls.selectedDroneId;
       const leaderId = simulationEngine.currentLeaderId;
       const avoidBuffer = currentControls.avoidBuffer || 4.8;
-      const avoidRadius = avoidBuffer / 2; // e.g. 2.4m radius for 4.8m safety envelope
+      const avoidRadius = avoidBuffer / 2;
       const showSpheres = currentControls.showProximitySpheres !== false;
+      const drones = simulationEngine.drones;
+      const obstacles = simulationEngine.obstacles;
 
-      // 10. Proximity and Collision Buffer Detection
-      let alertCount = 0;
+      // Proximity conflict lines
       let conflictLineIdx = 0;
       const posAttr = conflictGeo.attributes.position as THREE.BufferAttribute;
       const dangerDistSq = avoidBuffer * avoidBuffer * 1.35;
 
-      // Find pairwise drone proximity and generate intersection conflict rays
-      for (let i = 0; i < simulationEngine.drones.length; i++) {
-        const d1 = simulationEngine.drones[i];
-        for (let j = i + 1; j < simulationEngine.drones.length; j++) {
-          const d2 = simulationEngine.drones[j];
+      for (let i = 0; i < drones.length; i++) {
+        const d1 = drones[i];
+        for (let j = i + 1; j < drones.length; j++) {
+          const d2 = drones[j];
           const dx = d1.position.x - d2.position.x;
           const dy = d1.position.y - d2.position.y;
           const dz = d1.position.z - d2.position.z;
-          const distSq = dx * dx + dy * dy + dz * dz;
-
-          if (distSq < dangerDistSq && conflictLineIdx < maxConflictLines) {
+          if (dx * dx + dy * dy + dz * dz < dangerDistSq && conflictLineIdx < maxConflictLines) {
             conflictPositions[conflictLineIdx * 6 + 0] = d1.position.x;
             conflictPositions[conflictLineIdx * 6 + 1] = d1.position.y;
             conflictPositions[conflictLineIdx * 6 + 2] = d1.position.z;
@@ -701,74 +790,80 @@ export const ThreeCanvas: React.FC<ThreeCanvasProps> = ({
           }
         }
       }
-
       conflictGeo.setDrawRange(0, conflictLineIdx * 2);
       posAttr.needsUpdate = true;
       conflictLinesMesh.visible = conflictLineIdx > 0;
 
-      // 11. Update Drone 3D Models with Conditionally Displayed Semi-Transparent Proximity Spheres
-      // Condition: ONLY displayed when drones are within active avoidBuffer distance of other drones AND showSpheres is enabled
-      simulationEngine.drones.forEach((d) => {
+      // Update Drones
+      const allowGlb = useGlbAssetsRef.current && effectiveTierRef.current !== 'ECO' && glbLoadedCountRef.current > 0;
+      const leaderChanged = leaderId !== lastObservedLeaderId;
+      if (leaderChanged) {
+        lastObservedLeaderId = leaderId;
+      }
+      const scId = simulationEngine.activeScenarioId;
+      for (let i = 0; i < drones.length; i++) {
+        const d = drones[i];
         const d3D = drones3DMap.current.get(d.id);
-        if (d3D) {
-          // Minimum distance to any other drone
-          let minDistance = 999;
-          for (const other of simulationEngine.drones) {
-            if (other.id === d.id) continue;
-            const dx = d.position.x - other.position.x;
-            const dy = d.position.y - other.position.y;
-            const dz = d.position.z - other.position.z;
-            const dist = Math.sqrt(dx * dx + dy * dy + dz * dz);
-            if (dist < minDistance) minDistance = dist;
-          }
+        if (!d3D) continue;
 
-          // Check distance to obstacle collision hulls
-          for (const obs of simulationEngine.obstacles) {
-            const dx = d.position.x - obs.position.x;
-            const dz = d.position.z - obs.position.z;
-            const horizDist = Math.sqrt(dx * dx + dz * dz);
-            const obsRadius = (obs.radius || obs.size.x / 2);
-            const distToHull = horizDist - obsRadius;
-            if (d.position.y < obs.position.y + obs.size.y / 2 + 8 && distToHull < minDistance) {
-              minDistance = Math.max(0.2, distToHull);
-            }
-          }
-
-          // Conditionally display semi-transparent proximity sphere ONLY within active avoidBuffer
-          let proximityLevel = 0;
-          if (minDistance <= avoidBuffer * 1.08) {
-            proximityLevel = Math.max(0.05, Math.min(1.0, 1.0 - (minDistance - 1.2) / (avoidBuffer * 1.08 - 1.2)));
-            alertCount++;
-          }
-
-          const groundY = getTerrainElevation(d.position.x, d.position.z, simulationEngine.activeScenarioId);
-
-          d3D.update(
-            d.position,
-            d.heading,
-            d.pitch,
-            d.roll,
-            d.id === leaderId && !d.isFaulted,
-            d.id === selectedId,
-            d.isFaulted,
-            dt,
-            proximityLevel,
-            avoidRadius,
-            groundY,
-            showSpheres
-          );
+        let minDistance = 999;
+        for (let j = 0; j < drones.length; j++) {
+          if (i === j) continue;
+          const other = drones[j];
+          const dx = d.position.x - other.position.x;
+          const dy = d.position.y - other.position.y;
+          const dz = d.position.z - other.position.z;
+          const dist = Math.sqrt(dx * dx + dy * dy + dz * dz);
+          if (dist < minDistance) minDistance = dist;
         }
-      });
 
-      // 12. Elevation Drop Line for Selected Drone
+        for (let o = 0; o < obstacles.length; o++) {
+          const obs = obstacles[o];
+          const dx = d.position.x - obs.position.x;
+          const dz = d.position.z - obs.position.z;
+          const obsRadius = obs.radius || obs.size.x * 0.5;
+          const distToHull = Math.sqrt(dx * dx + dz * dz) - obsRadius;
+          if (d.position.y < obs.position.y + obs.size.y * 0.5 + 8 && distToHull < minDistance) {
+            minDistance = Math.max(0.2, distToHull);
+          }
+        }
+
+        let proximityLevel = 0;
+        if (minDistance <= avoidBuffer * 1.08) {
+          proximityLevel = Math.max(0.05, Math.min(1.0, 1.0 - (minDistance - 1.2) / (avoidBuffer * 1.08 - 1.2)));
+        }
+
+        const isLeader = d.id === leaderId && !d.isFaulted;
+        if (allowGlb && leaderChanged) {
+          syncDroneGlbVisual(d3D, d.id, isLeader, true);
+        }
+
+        const groundY = getTerrainElevation(d.position.x, d.position.z, scId);
+        d3D.update(
+          d.position,
+          d.heading,
+          d.pitch,
+          d.roll,
+          isLeader,
+          d.id === selectedId,
+          d.isFaulted,
+          dt,
+          proximityLevel,
+          avoidRadius,
+          groundY,
+          showSpheres,
+        );
+      }
+
+      // Drop Line
       if (selectedId && currentControls.showDropLines) {
-        const selDrone = simulationEngine.drones.find((d) => d.id === selectedId);
+        const selDrone = drones.find((d) => d.id === selectedId);
         if (selDrone) {
           dropLineMesh.visible = true;
-          const posDropAttr = dropLineGeo.attributes.position as THREE.BufferAttribute;
-          posDropAttr.setXYZ(0, selDrone.position.x, selDrone.position.y, selDrone.position.z);
-          posDropAttr.setXYZ(1, selDrone.position.x, 0, selDrone.position.z);
-          posDropAttr.needsUpdate = true;
+          const pDrop = dropLineGeo.attributes.position as THREE.BufferAttribute;
+          pDrop.setXYZ(0, selDrone.position.x, selDrone.position.y, selDrone.position.z);
+          pDrop.setXYZ(1, selDrone.position.x, getTerrainElevation(selDrone.position.x, selDrone.position.z, scId), selDrone.position.z);
+          pDrop.needsUpdate = true;
           dropLineMesh.computeLineDistances();
         } else {
           dropLineMesh.visible = false;
@@ -777,51 +872,43 @@ export const ThreeCanvas: React.FC<ThreeCanvasProps> = ({
         dropLineMesh.visible = false;
       }
 
-      // 13. Update Communication Links & Flight Trails (throttled to every 3rd frame in ECO mode)
-      frameCount = (frameCount + 1) % 3;
+      // Links & Trails (throttled in ECO)
       const linksChanged = currentControls.showLinks !== prevShowLinks;
       const trailsChanged = currentControls.showTrails !== prevShowTrails;
-      if (
-        effectiveTierRef.current !== 'ECO' ||
-        frameCount === 0 ||
-        linksChanged ||
-        trailsChanged
-      ) {
-        envSystem.updateLinks(simulationEngine.drones, currentControls.showLinks);
-        envSystem.updateTrails(simulationEngine.drones, currentControls.showTrails);
+      if (effectiveTierRef.current !== 'ECO' || frameIndex % 3 === 0 || linksChanged || trailsChanged) {
+        envSystem.updateLinks(drones, currentControls.showLinks);
+        envSystem.updateTrails(drones, currentControls.showTrails);
         prevShowLinks = currentControls.showLinks;
         prevShowTrails = currentControls.showTrails;
       }
 
-      // 14. Camera Management: Free View with OrbitControls vs. Preset Telemetry Tracking
+      // Camera Update (zero auto-zoom-out!)
       const curMode = activeModeRef.current || 'FREE_VIEW';
       const isFreeMode = curMode === 'FREE_VIEW' || curMode === 'ORBIT_FREE';
 
-      // Calculate swarm centroid
-      let cX = 0, cY = 0, cZ = 0;
-      const dList = simulationEngine.drones;
-      const cCount = Math.max(1, dList.length);
-      for (let i = 0; i < dList.length; i++) {
-        cX += dList[i].position.x;
-        cY += dList[i].position.y;
-        cZ += dList[i].position.z;
+      let cX = 0;
+      let cY = 0;
+      let cZ = 0;
+      const cCount = Math.max(1, drones.length);
+      for (let i = 0; i < drones.length; i++) {
+        cX += drones[i].position.x;
+        cY += drones[i].position.y;
+        cZ += drones[i].position.z;
       }
-      const centroid = new THREE.Vector3(cX / cCount, cY / cCount, cZ / cCount);
+      scratchCentroid.set(cX / cCount, cY / cCount, cZ / cCount);
 
-      const leaderDrone = simulationEngine.drones.find((d) => d.id === leaderId && !d.isFaulted) || simulationEngine.drones[0];
-      const selectedDroneObj = selectedId ? simulationEngine.drones.find((d) => d.id === selectedId) : null;
+      const leaderDrone = drones.find((d) => d.id === leaderId && !d.isFaulted) || drones[0];
+      const selectedDroneObj = selectedId ? drones.find((d) => d.id === selectedId) : undefined;
       const targetDrone = selectedDroneObj || leaderDrone;
 
       if (isFreeMode) {
-        // In Free View mode: OrbitControls allows full user manipulation
         orbitControls.enabled = true;
-        camera.up.set(0, 1, 0);
+        camera.up.copy(WORLD_UP);
 
-        // WASD / QE keys allow 6-DOF flight through the scene
         let fwdAmount = 0;
         let rightAmount = 0;
         let upAmount = 0;
-        const flightSpeed = (keysPressed.current['shift'] ? 260 : 120) * dt;
+        const flightSpeed = (keysPressed.current['shift'] ? 220 : 100) * dt;
 
         if (keysPressed.current['w'] || keysPressed.current['arrowup']) fwdAmount += flightSpeed;
         if (keysPressed.current['s'] || keysPressed.current['arrowdown']) fwdAmount -= flightSpeed;
@@ -831,130 +918,138 @@ export const ThreeCanvas: React.FC<ThreeCanvasProps> = ({
         if (keysPressed.current['q']) upAmount -= flightSpeed;
 
         if (fwdAmount !== 0 || rightAmount !== 0 || upAmount !== 0) {
-          const forward = new THREE.Vector3();
-          camera.getWorldDirection(forward);
-          forward.y = 0;
-          forward.normalize();
-          const right = new THREE.Vector3().crossVectors(forward, new THREE.Vector3(0, 1, 0)).normalize();
-
-          const deltaMove = new THREE.Vector3();
-          deltaMove.addScaledVector(forward, fwdAmount);
-          deltaMove.addScaledVector(right, rightAmount);
-          deltaMove.y += upAmount;
-
-          camera.position.add(deltaMove);
-          orbitControls.target.add(deltaMove);
+          camera.getWorldDirection(scratchForward);
+          scratchForward.y = 0;
+          if (scratchForward.lengthSq() > 1e-6) {
+            scratchForward.normalize();
+            scratchRight.crossVectors(scratchForward, WORLD_UP).normalize();
+            scratchDeltaMove.set(0, 0, 0);
+            scratchDeltaMove.addScaledVector(scratchForward, fwdAmount);
+            scratchDeltaMove.addScaledVector(scratchRight, rightAmount);
+            scratchDeltaMove.y += upAmount;
+            camera.position.add(scratchDeltaMove);
+            orbitControls.target.add(scratchDeltaMove);
+          }
         }
 
         orbitControls.update();
       } else {
-        // In Preset Tracking Modes: Disable OrbitControls override so camera position glides smoothly
         orbitControls.enabled = false;
-
-        const targetLookAt = new THREE.Vector3(0, 45, 0);
-        const targetCamPos = new THREE.Vector3(200, 240, 280);
+        scratchTargetLookAt.set(10, 26, 5);
+        scratchTargetCamPos.copy(DEFAULT_CAM_POS);
 
         if (curMode === 'TOP_DOWN') {
-          // Orthographic Satellite Reconnaissance from zenith
           camera.up.set(0, 0, -1);
-          const focalX = targetDrone ? targetDrone.position.x : centroid.x;
-          const focalZ = targetDrone ? targetDrone.position.z : centroid.z;
-          targetLookAt.set(focalX, 0, focalZ);
-          targetCamPos.set(focalX, 390, focalZ + 0.01);
-
+          const focalX = targetDrone ? targetDrone.position.x : scratchCentroid.x;
+          const focalZ = targetDrone ? targetDrone.position.z : scratchCentroid.z;
+          scratchTargetLookAt.set(focalX, 0, focalZ);
+          scratchTargetCamPos.set(focalX, 340, focalZ + 0.01);
         } else if (curMode === 'FOLLOW_LEADER' && leaderDrone) {
-          camera.up.set(0, 1, 0);
-          targetLookAt.set(leaderDrone.position.x, leaderDrone.position.y + 1, leaderDrone.position.z);
+          camera.up.copy(WORLD_UP);
+          scratchTargetLookAt.set(leaderDrone.position.x, leaderDrone.position.y + 1, leaderDrone.position.z);
           const h = leaderDrone.heading || 0;
-          targetCamPos.set(
-            leaderDrone.position.x - 52 * Math.sin(h),
-            leaderDrone.position.y + 22,
-            leaderDrone.position.z - 52 * Math.cos(h)
+          scratchTargetCamPos.set(
+            leaderDrone.position.x - 42 * Math.sin(h),
+            leaderDrone.position.y + 18,
+            leaderDrone.position.z - 42 * Math.cos(h),
           );
-
         } else if (curMode === 'CHASE_CAM' && targetDrone) {
-          // Low Cockpit FPV Chase Cam
-          camera.up.set(0, 1, 0);
+          camera.up.copy(WORLD_UP);
           const h = targetDrone.heading || 0;
-          targetCamPos.set(
-            targetDrone.position.x - 24 * Math.sin(h),
-            targetDrone.position.y + 6.5,
-            targetDrone.position.z - 24 * Math.cos(h)
+          scratchTargetCamPos.set(
+            targetDrone.position.x - 20 * Math.sin(h),
+            targetDrone.position.y + 6,
+            targetDrone.position.z - 20 * Math.cos(h),
           );
-          targetLookAt.set(
-            targetDrone.position.x + 36 * Math.sin(h),
+          scratchTargetLookAt.set(
+            targetDrone.position.x + 32 * Math.sin(h),
             targetDrone.position.y + 2,
-            targetDrone.position.z + 36 * Math.cos(h)
+            targetDrone.position.z + 32 * Math.cos(h),
           );
-
-        } else if (curMode === 'FOLLOW_SELECTED') {
-          // Over-the-shoulder tracking of selected unit
-          camera.up.set(0, 1, 0);
-          const droneToFollow = selectedDroneObj || leaderDrone;
-          if (droneToFollow) {
-            targetLookAt.set(droneToFollow.position.x, droneToFollow.position.y + 1, droneToFollow.position.z);
-            targetCamPos.set(droneToFollow.position.x + 38, droneToFollow.position.y + 24, droneToFollow.position.z + 38);
-          }
-
+        } else if (curMode === 'FOLLOW_SELECTED' && (selectedDroneObj || leaderDrone)) {
+          camera.up.copy(WORLD_UP);
+          const dtf = selectedDroneObj || leaderDrone;
+          scratchTargetLookAt.set(dtf.position.x, dtf.position.y + 1, dtf.position.z);
+          scratchTargetCamPos.set(dtf.position.x + 34, dtf.position.y + 20, dtf.position.z + 34);
         } else if (curMode === 'SIDE_PROFILE') {
-          // Flank profile for flight tier inspection
-          camera.up.set(0, 1, 0);
-          targetLookAt.set(centroid.x, Math.max(30, centroid.y), centroid.z);
-          targetCamPos.set(centroid.x + 340, Math.max(30, centroid.y), centroid.z);
-
+          camera.up.copy(WORLD_UP);
+          scratchTargetLookAt.set(scratchCentroid.x, Math.max(25, scratchCentroid.y), scratchCentroid.z);
+          scratchTargetCamPos.set(scratchCentroid.x + 260, Math.max(25, scratchCentroid.y), scratchCentroid.z);
         } else if (curMode === 'ISOMETRIC') {
-          // Classic 45° tactical perspective
-          camera.up.set(0, 1, 0);
-          targetLookAt.set(centroid.x, Math.max(25, centroid.y), centroid.z);
-          targetCamPos.set(centroid.x + 240, Math.max(25, centroid.y) + 210, centroid.z + 240);
+          camera.up.copy(WORLD_UP);
+          scratchTargetLookAt.set(scratchCentroid.x, Math.max(25, scratchCentroid.y), scratchCentroid.z);
+          scratchTargetCamPos.set(scratchCentroid.x + 150, Math.max(25, scratchCentroid.y) + 125, scratchCentroid.z + 150);
         }
 
         const damp = 1 - Math.exp(-8.0 * dt);
-        camera.position.lerp(targetCamPos, damp);
-        orbitControls.target.lerp(targetLookAt, damp);
-
-        // Sanitize NaN guards
-        if (isNaN(camera.position.x) || isNaN(camera.position.y) || isNaN(camera.position.z)) {
-          camera.position.set(200, 240, 280);
-        }
-        if (isNaN(orbitControls.target.x) || isNaN(orbitControls.target.y) || isNaN(orbitControls.target.z)) {
-          orbitControls.target.set(0, 30, 0);
-        }
-
+        camera.position.lerp(scratchTargetCamPos, damp);
+        orbitControls.target.lerp(scratchTargetLookAt, damp);
+        if (!Number.isFinite(camera.position.x)) camera.position.copy(DEFAULT_CAM_POS);
+        if (!Number.isFinite(orbitControls.target.x)) orbitControls.target.copy(DEFAULT_CAM_TARGET);
         camera.lookAt(orbitControls.target);
       }
 
-      // 15. Camera-Following Real-Time Shadow Light
-      // Follows camera focal point and tracks camera position to continuously maximize visual depth of drones & buildings
-      if (sunLightRef.current && camera) {
-        const focalTarget = isFreeMode ? orbitControls.target : camera.position;
-        // Keep sunlight target centered on current focal target
-        sunLightRef.current.target.position.set(focalTarget.x, Math.max(0, focalTarget.y), focalTarget.z);
-        sunLightRef.current.target.updateMatrixWorld();
-
-        // Directional solar offset (elevation +320m, azimuth offset +200m X, +160m Z)
-        sunLightRef.current.position.set(
-          focalTarget.x + 200,
-          focalTarget.y + 320,
-          focalTarget.z + 160
-        );
+      // Snap sun shadow camera to a 20m grid + throttle shadow pass to every 8 frames (huge GPU savings, zero shimmering!)
+      if (sunLightRef.current && effectiveTierRef.current !== 'ECO') {
+        const focal = isFreeMode ? orbitControls.target : scratchCentroid;
+        const snappedX = Math.round(focal.x / 20) * 20;
+        const snappedZ = Math.round(focal.z / 20) * 20;
+        const movedGrid = snappedX !== lastSnappedSunX || snappedZ !== lastSnappedSunZ;
+        if (movedGrid) {
+          lastSnappedSunX = snappedX;
+          lastSnappedSunZ = snappedZ;
+          sunLightRef.current.target.position.set(snappedX, 0, snappedZ);
+          sunLightRef.current.target.updateMatrixWorld();
+          sunLightRef.current.position.set(snappedX + 200, 320, snappedZ + 160);
+        }
+        if (forceShadowUpdateRef.current || movedGrid || (currentControls.isRunning && frameIndex % 8 === 0)) {
+          activeRenderer.shadowMap.needsUpdate = true;
+          forceShadowUpdateRef.current = false;
+        }
       }
 
-      // 16. Update Live Camera Telemetry for Orthographic Mini-Map Frustum
-      if (simulationEngine) {
-        simulationEngine.cameraTelemetry = {
-          pos: { x: camera.position.x, y: camera.position.y, z: camera.position.z },
-          target: { x: orbitControls.target.x, y: orbitControls.target.y, z: orbitControls.target.z },
+      simulationEngine.cameraTelemetry = {
+        pos: { x: camera.position.x, y: camera.position.y, z: camera.position.z },
+        target: { x: orbitControls.target.x, y: orbitControls.target.y, z: orbitControls.target.z },
+      };
+
+      if (!isDisposed) {
+        activeRenderer.render(scene, camera);
+      }
+
+      // Update lightweight debug perf snapshot every 500ms
+      const frameEnd = performance.now();
+      perfFrames++;
+      perfMsAccum += frameEnd - frameStart;
+      const elapsed = frameEnd - perfWindowStart;
+      if (elapsed >= 500 && typeof window !== 'undefined') {
+        const info = activeRenderer.info;
+        window.__HIVE_DEBUG_PERF = {
+          fps: Math.round((perfFrames * 1000) / Math.max(1, elapsed)),
+          frameMs: Number((perfMsAccum / Math.max(1, perfFrames)).toFixed(2)),
+          drawCalls: info.render.calls,
+          triangles: info.render.triangles,
+          geometries: info.memory.geometries,
+          textures: info.memory.textures,
+          qualityTier: effectiveTierRef.current,
+          assetMode: useGlbAssetsRef.current && effectiveTierRef.current !== 'ECO' && glbLoadedCountRef.current > 0 ? 'GLB' : 'PROC',
+          glbLoadedCount: glbLoadedCountRef.current,
+          weatherMode: currentControls.weather || 'clear',
+          cameraPos: [
+            Number(camera.position.x.toFixed(1)),
+            Number(camera.position.y.toFixed(1)),
+            Number(camera.position.z.toFixed(1)),
+          ],
+          cameraTarget: [
+            Number(orbitControls.target.x.toFixed(1)),
+            Number(orbitControls.target.y.toFixed(1)),
+            Number(orbitControls.target.z.toFixed(1)),
+          ],
+          droneCount: drones.length,
         };
-      }
-
-      renderer.render(scene, camera);
-
-      // Throttle telemetry HUD updates (10 Hz)
-      telemetryThrottleTimer += dt;
-      if (telemetryThrottleTimer > 0.1) {
-        telemetryThrottleTimer = 0;
-        setNearMissCount(alertCount);
+        perfWindowStart = frameEnd;
+        perfFrames = 0;
+        perfMsAccum = 0;
       }
     };
 
@@ -972,7 +1067,6 @@ export const ThreeCanvas: React.FC<ThreeCanvasProps> = ({
       if (isDisposed) return;
       isContextLostRef.current = false;
       setIsContextLost(false);
-      // Invalidate previous GPU-backed PMREM resources so they regenerate on the restored context
       if (envRenderTargetRef.current) {
         envRenderTargetRef.current.dispose();
         envRenderTargetRef.current = null;
@@ -986,7 +1080,7 @@ export const ThreeCanvas: React.FC<ThreeCanvasProps> = ({
       sunLight.shadow.map = null;
       handleResize();
       applyQualityTier(effectiveTierRef.current);
-      activeRenderer.shadowMap.needsUpdate = true;
+      forceShadowUpdateRef.current = true;
       lastTime = performance.now();
       if (animId === null) {
         animId = requestAnimationFrame(loop);
@@ -1001,11 +1095,13 @@ export const ThreeCanvas: React.FC<ThreeCanvasProps> = ({
 
     return () => {
       isDisposed = true;
+      isMountedRef.current = false;
       applyQualityRef.current = null;
       if (animId !== null) {
         cancelAnimationFrame(animId);
         animId = null;
       }
+      document.removeEventListener('visibilitychange', onVisibilityChange);
       window.removeEventListener('resize', handleResize);
       activeRenderer.domElement.removeEventListener('pointerdown', onPointerDown);
       activeRenderer.domElement.removeEventListener('pointerup', onPointerUp);
@@ -1018,6 +1114,13 @@ export const ThreeCanvas: React.FC<ThreeCanvasProps> = ({
       dropLineMat.dispose();
       conflictGeo.dispose();
       conflictMat.dispose();
+      drones3DMap.current.forEach((d3D) => {
+        dronesGroup.remove(d3D.group);
+        d3D.dispose();
+      });
+      drones3DMap.current.clear();
+      envSystem.dispose();
+      weatherSys.dispose();
       sunLight.shadow.map?.dispose();
       sunLight.shadow.map = null;
       if (envRenderTargetRef.current) {
@@ -1031,6 +1134,7 @@ export const ThreeCanvas: React.FC<ThreeCanvasProps> = ({
       }
       orbitControls.dispose();
       activeRenderer.dispose();
+      disposeAssetPipeline();
       sceneRef.current = null;
       rendererRef.current = null;
       cameraRef.current = null;
@@ -1040,15 +1144,14 @@ export const ThreeCanvas: React.FC<ThreeCanvasProps> = ({
       fillLightRef.current = null;
       envSystemRef.current = null;
       weatherSystemRef.current = null;
-      drones3DMap.current.clear();
       if (container.contains(activeRenderer.domElement)) {
         container.removeChild(activeRenderer.domElement);
       }
     };
-  }, [onSelectDrone, onCameraModeChange, onUpdateControls]);
+  }, []);
 
   const effectiveBadgeHint =
-    qualityMode === 'AUTO' ? (effectiveTier === 'ECO' ? 'ECO' : '1x') : null;
+    qualityMode === 'AUTO' ? (effectiveTier === 'ECO' ? 'ECO' : 'BAL') : null;
 
   return (
     <div className={`relative w-full h-full overflow-hidden select-none ${className}`}>
@@ -1058,7 +1161,7 @@ export const ThreeCanvas: React.FC<ThreeCanvasProps> = ({
         className="absolute inset-0 w-full h-full cursor-grab active:cursor-grabbing"
       />
 
-      {/* Compact Top-Left WebGL Render Quality Switcher */}
+      {/* Compact Top-Left WebGL Render Quality & Asset Mode Switcher */}
       {!webglError && (
         <div
           role="group"
@@ -1069,7 +1172,7 @@ export const ThreeCanvas: React.FC<ThreeCanvasProps> = ({
             const isSelected = qualityMode === mode;
             const title =
               mode === 'AUTO'
-                ? `Auto quality (currently ${effectiveTier === 'ECO' ? 'ECO' : 'BALANCED'})`
+                ? `Auto quality (currently ${effectiveTier})`
                 : ariaLabel;
             return (
               <button
@@ -1096,6 +1199,48 @@ export const ThreeCanvas: React.FC<ThreeCanvasProps> = ({
               </button>
             );
           })}
+          <span className="mx-0.5 h-4 w-px bg-[#2A384A]" aria-hidden="true" />
+          <button
+            type="button"
+            disabled={effectiveTier === 'ECO'}
+            onClick={() => {
+              if (effectiveTierRef.current === 'ECO') return;
+              const next = !useGlbAssets;
+              setUseGlbAssets(next);
+              if (!next) return;
+              // Reuse already-cached templates without re-fetching manifest.json
+              const stats = getAssetPipelineStats();
+              if (stats.status === 'ready' && stats.loadedCount > 0) {
+                setGlbLoadedCount(stats.loadedCount);
+                return;
+              }
+              void preloadHiveAssets({
+                enabled: true,
+                onStatus: (nextStats) => {
+                  if (!isMountedRef.current) return;
+                  if (nextStats.status === 'ready' || nextStats.status === 'fallback' || nextStats.status === 'error') {
+                    setGlbLoadedCount(nextStats.loadedCount);
+                  }
+                },
+              });
+            }}
+            aria-label="Toggle optional GLB 3D assets"
+            aria-pressed={useGlbAssets && effectiveTier !== 'ECO'}
+            title={
+              effectiveTier === 'ECO'
+                ? 'ECO mode forces lightweight procedural geometry'
+                : useGlbAssets
+                ? `Artist-swappable GLB assets active (${glbLoadedCount} loaded)`
+                : 'Using lightweight procedural fallback geometry'
+            }
+            className={`rounded-md px-2 py-1 font-mono text-[10px] font-semibold tracking-wider transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#8ad2ff] disabled:opacity-50 disabled:cursor-not-allowed ${
+              useGlbAssets && effectiveTier !== 'ECO'
+                ? 'cursor-pointer bg-[#d2c1ff]/15 text-[#d2c1ff] border border-[#d2c1ff]/40'
+                : 'cursor-pointer border border-transparent text-[#9BAABD] hover:text-[#EAF1F8] hover:bg-[#1B2838]/70'
+            }`}
+          >
+            {useGlbAssets && effectiveTier !== 'ECO' ? `GLB${glbLoadedCount ? `:${glbLoadedCount}` : ''}` : 'PROC'}
+          </button>
         </div>
       )}
 

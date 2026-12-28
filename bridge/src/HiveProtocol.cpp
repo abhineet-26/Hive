@@ -33,7 +33,9 @@ const std::unordered_set<std::string>& allowedCommands() {
         "inject_network_fault",
         "clear_faults",
         "replay_start",
-        "replay_stop"
+        "replay_stop",
+        "replay_clear",
+        "replay_save"
     };
     return kCommands;
 }
@@ -219,6 +221,50 @@ bool validateCommandPayload(const std::string& cmd, const json& payload,
                 return false;
             }
         }
+        if (payload.contains("duplicateRatePercent")) {
+            if (!payload["duplicateRatePercent"].is_number()) {
+                errCode = "INVALID_PAYLOAD";
+                errMsg = "payload.duplicateRatePercent must be numeric";
+                return false;
+            }
+            double dup = payload["duplicateRatePercent"].get<double>();
+            if (!std::isfinite(dup) || dup < 0.0 || dup > 100.0) {
+                errCode = "OUT_OF_RANGE";
+                errMsg = "payload.duplicateRatePercent must be between 0 and 100";
+                return false;
+            }
+        }
+        if (payload.contains("blackout") && !payload["blackout"].is_boolean()) {
+            errCode = "INVALID_PAYLOAD";
+            errMsg = "payload.blackout must be a boolean";
+            return false;
+        }
+        return true;
+    }
+
+    if (cmd == "replay_save") {
+        if (payload.contains("filename")) {
+            if (!payload["filename"].is_string()) {
+                errCode = "INVALID_PAYLOAD";
+                errMsg = "payload.filename must be a string";
+                return false;
+            }
+            const std::string name = payload["filename"].get<std::string>();
+            if (name.empty() || name.size() > 64 || name.find("..") != std::string::npos) {
+                errCode = "INVALID_PAYLOAD";
+                errMsg = "invalid replay filename";
+                return false;
+            }
+            for (char c : name) {
+                const bool ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+                                (c >= '0' && c <= '9') || c == '_' || c == '-' || c == '.';
+                if (!ok) {
+                    errCode = "INVALID_PAYLOAD";
+                    errMsg = "replay filename may only contain [a-zA-Z0-9_.-]";
+                    return false;
+                }
+            }
+        }
         return true;
     }
 
@@ -328,7 +374,9 @@ std::string serializeSnapshot(const BridgeSnapshot& snapshot) {
     root["speedMultiplier"] = snapshot.speedMultiplier;
     root["networkFault"] = {
         { "latencyMs", snapshot.networkFault.latencyMs },
-        { "packetLossPercent", snapshot.networkFault.packetLossPercent }
+        { "packetLossPercent", snapshot.networkFault.packetLossPercent },
+        { "duplicateRatePercent", snapshot.networkFault.duplicateRatePercent },
+        { "blackout", snapshot.networkFault.blackout }
     };
     root["replay"] = {
         { "recording", snapshot.replay.recording },
@@ -376,6 +424,8 @@ std::string serializeSnapshot(const BridgeSnapshot& snapshot) {
             { "leaderChanges", snapshot.metrics->getLeaderChanges() },
             { "averageBattery", snapshot.metrics->getAverageBattery() },
             { "coveragePercentage", snapshot.metrics->getCoveragePercentage() },
+            { "resolvedCells", snapshot.metrics->getResolvedCells() },
+            { "totalCells", snapshot.metrics->getTotalCells() },
             { "averageTickDurationMs", snapshot.metrics->getAverageTickDuration() },
             { "averageRecoveryTimeMs", snapshot.metrics->getAverageRecoveryTime() },
             { "tickCount", snapshot.metrics->getTickCount() }

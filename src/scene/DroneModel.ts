@@ -14,6 +14,8 @@ let sharedGeometries: {
   selectBracket?: THREE.BufferGeometry;
   proximitySphere?: THREE.BufferGeometry;
   proximityRing?: THREE.BufferGeometry;
+  downwash?: THREE.BufferGeometry;
+  beaconRing?: THREE.BufferGeometry;
 } = {};
 
 let sharedMaterials: {
@@ -29,6 +31,7 @@ let sharedMaterials: {
   strobeFault?: THREE.MeshStandardMaterial;
   leaderHalo?: THREE.MeshBasicMaterial;
   selectBracket?: THREE.MeshBasicMaterial;
+  beaconRing?: THREE.MeshBasicMaterial;
   lens?: THREE.MeshStandardMaterial;
 } = {};
 
@@ -95,61 +98,72 @@ function initSharedAssets() {
   sharedGeometries.proximityRing = new THREE.RingGeometry(2.3, 2.5, 32);
   sharedGeometries.proximityRing.rotateX(-Math.PI / 2);
 
-  // PBR Materials with varied roughness and metalness
+  // 12. Shared downwash disc & subtle status beacon ring (no per-drone BufferGeometry leaks)
+  sharedGeometries.downwash = new THREE.RingGeometry(0.1, 2.1, 20);
+  sharedGeometries.downwash.rotateX(-Math.PI / 2);
+
+  sharedGeometries.beaconRing = new THREE.RingGeometry(0.46, 0.56, 20);
+  sharedGeometries.beaconRing.rotateX(-Math.PI / 2);
+
+  // High-contrast PBR Materials so drones stay unmistakable against skyscrapers & park grass
   sharedMaterials.chassis = new THREE.MeshStandardMaterial({
-    color: 0x1B2838,
-    metalness: 0.85,
-    roughness: 0.28,
+    color: 0x38506b,
+    metalness: 0.55,
+    roughness: 0.34,
   });
 
   sharedMaterials.chassisFault = new THREE.MeshStandardMaterial({
-    color: 0x5a181b,
-    metalness: 0.6,
-    roughness: 0.5,
+    color: 0x991b1b,
+    metalness: 0.45,
+    roughness: 0.45,
+    emissive: 0x7f1d1d,
+    emissiveIntensity: 0.5,
   });
 
   sharedMaterials.canopy = new THREE.MeshStandardMaterial({
-    color: 0x45b9f4,
-    metalness: 0.9,
-    roughness: 0.15,
+    color: 0x38bdf8,
+    metalness: 0.45,
+    roughness: 0.22,
+    emissive: 0x0ea5e9,
+    emissiveIntensity: 0.55,
   });
 
   sharedMaterials.arms = new THREE.MeshStandardMaterial({
-    color: 0x101925,
-    metalness: 0.7,
-    roughness: 0.45,
+    color: 0x64748b,
+    metalness: 0.5,
+    roughness: 0.4,
   });
 
   sharedMaterials.motors = new THREE.MeshStandardMaterial({
-    color: 0x2A384A,
-    metalness: 0.95,
-    roughness: 0.2,
+    color: 0x94a3b8,
+    metalness: 0.72,
+    roughness: 0.25,
   });
 
   sharedMaterials.props = new THREE.MeshStandardMaterial({
-    color: 0x8ad2ff,
+    color: 0xbde6ff,
     transparent: true,
-    opacity: 0.65,
+    opacity: 0.72,
     metalness: 0.1,
-    roughness: 0.8,
+    roughness: 0.65,
   });
 
   sharedMaterials.strobePort = new THREE.MeshStandardMaterial({
-    color: 0xff3b30,
-    emissive: 0xff2020,
-    emissiveIntensity: 2.0,
+    color: 0xff453a,
+    emissive: 0xff2d20,
+    emissiveIntensity: 2.2,
   });
 
   sharedMaterials.strobeStbd = new THREE.MeshStandardMaterial({
-    color: 0x30d158,
+    color: 0x32d74b,
     emissive: 0x20d040,
-    emissiveIntensity: 2.0,
+    emissiveIntensity: 2.2,
   });
 
   sharedMaterials.strobeTail = new THREE.MeshStandardMaterial({
     color: 0xffffff,
     emissive: 0xffffff,
-    emissiveIntensity: 2.5,
+    emissiveIntensity: 2.8,
   });
 
   sharedMaterials.strobeFault = new THREE.MeshStandardMaterial({
@@ -162,20 +176,30 @@ function initSharedAssets() {
     color: 0x51dea3,
     side: THREE.DoubleSide,
     transparent: true,
-    opacity: 0.85,
+    opacity: 0.88,
+    depthWrite: false,
   });
 
   sharedMaterials.selectBracket = new THREE.MeshBasicMaterial({
     color: 0x8ad2ff,
     side: THREE.DoubleSide,
     transparent: true,
-    opacity: 0.9,
+    opacity: 0.92,
+    depthWrite: false,
+  });
+
+  sharedMaterials.beaconRing = new THREE.MeshBasicMaterial({
+    color: 0x38bdf8,
+    side: THREE.DoubleSide,
+    transparent: true,
+    opacity: 0.62,
+    depthWrite: false,
   });
 
   sharedMaterials.lens = new THREE.MeshStandardMaterial({
-    color: 0x00ffff,
-    emissive: 0x0088aa,
-    emissiveIntensity: 1.0,
+    color: 0x67e8f9,
+    emissive: 0x06b6d4,
+    emissiveIntensity: 1.4,
     roughness: 0.1,
   });
 }
@@ -189,6 +213,10 @@ export interface Drone3DComposite {
   chassisMesh: THREE.Mesh;
   proximitySphere: THREE.Mesh;
   proximityRing: THREE.Mesh;
+  currentAssetSource: 'procedural' | 'glb';
+  currentAssetId: string | undefined;
+  swapVisualModel(glbClone: THREE.Group | null, assetId?: string): void;
+  dispose(): void;
   update(
     pos: { x: number; y: number; z: number },
     heading: number,
@@ -212,40 +240,51 @@ export function createProceduralDrone(id: number): Drone3DComposite {
   group.name = `drone_${id}`;
   group.userData = { droneId: id };
 
-  // Scaled Visual Model Root (2.8x larger so quadcopters are crisp and highly visible across urban canyons)
+  // Scaled Visual Model Root (3.8x for unmistakable tactical silhouette in urban canyons)
   const visualRoot = new THREE.Group();
-  visualRoot.scale.set(2.8, 2.8, 2.8);
+  visualRoot.scale.set(3.8, 3.8, 3.8);
   group.add(visualRoot);
+
+  // Separate procedural model root so GLB models can swap in cleanly without losing overlays
+  const proceduralRoot = new THREE.Group();
+  proceduralRoot.name = `drone_${id}_procedural`;
+  visualRoot.add(proceduralRoot);
+
+  // Dedicated slot for artist-swappable GLB model (in world-meter group space)
+  const glbSlot = new THREE.Group();
+  glbSlot.name = `drone_${id}_glb_slot`;
+  glbSlot.visible = false;
+  group.add(glbSlot);
 
   // 1. Central Carbon Chassis
   const chassisMesh = new THREE.Mesh(sharedGeometries.chassis, sharedMaterials.chassis);
   chassisMesh.castShadow = true;
-  chassisMesh.receiveShadow = true;
-  visualRoot.add(chassisMesh);
+  chassisMesh.receiveShadow = false;
+  proceduralRoot.add(chassisMesh);
 
   // 2. Top Navigation / Sensor Dome
   const canopy = new THREE.Mesh(sharedGeometries.canopy, sharedMaterials.canopy);
   canopy.position.y = 0.16;
-  visualRoot.add(canopy);
+  proceduralRoot.add(canopy);
 
   // 3. Forward Gimbal Camera
   const gimbal = new THREE.Mesh(sharedGeometries.gimbal, sharedMaterials.motors);
   gimbal.position.set(0, -0.06, 0.42);
   const lens = new THREE.Mesh(sharedGeometries.lens, sharedMaterials.lens);
   lens.position.set(0, -0.06, 0.52);
-  visualRoot.add(gimbal);
-  visualRoot.add(lens);
+  proceduralRoot.add(gimbal);
+  proceduralRoot.add(lens);
 
   // 4. Diagonal Carbon Fiber Arms (X-quad configuration)
   const arm1 = new THREE.Mesh(sharedGeometries.arm, sharedMaterials.arms);
   arm1.rotation.y = Math.PI / 4;
   arm1.castShadow = true;
-  visualRoot.add(arm1);
+  proceduralRoot.add(arm1);
 
   const arm2 = new THREE.Mesh(sharedGeometries.arm, sharedMaterials.arms);
   arm2.rotation.y = -Math.PI / 4;
   arm2.castShadow = true;
-  visualRoot.add(arm2);
+  proceduralRoot.add(arm2);
 
   // 5. Motor nacelles & Spinning Propellers
   const armOffset = 0.62;
@@ -261,37 +300,42 @@ export function createProceduralDrone(id: number): Drone3DComposite {
   motorPositions.forEach((m) => {
     const motor = new THREE.Mesh(sharedGeometries.motor, sharedMaterials.motors);
     motor.position.set(m.x, 0.08, m.z);
-    motor.castShadow = true;
-    visualRoot.add(motor);
+    motor.castShadow = false;
+    proceduralRoot.add(motor);
 
     const prop = new THREE.Mesh(sharedGeometries.propeller, sharedMaterials.props);
     prop.position.set(m.x, 0.17, m.z);
-    visualRoot.add(prop);
+    proceduralRoot.add(prop);
     propellers.push(prop);
   });
 
-  // 6. Navigation Strobes
+  // 6. Navigation Strobes (shared across overlays)
   const strobePort = new THREE.Mesh(sharedGeometries.strobe, sharedMaterials.strobePort);
   strobePort.position.set(-armOffset * 0.707, 0.12, armOffset * 0.707);
-  visualRoot.add(strobePort);
+  proceduralRoot.add(strobePort);
 
   const strobeStbd = new THREE.Mesh(sharedGeometries.strobe, sharedMaterials.strobeStbd);
   strobeStbd.position.set(armOffset * 0.707, 0.12, armOffset * 0.707);
-  visualRoot.add(strobeStbd);
+  proceduralRoot.add(strobeStbd);
 
   const strobeTail = new THREE.Mesh(sharedGeometries.strobe, sharedMaterials.strobeTail);
   strobeTail.position.set(0, 0.12, -armOffset * 0.707);
   visualRoot.add(strobeTail);
 
+  // Subtle always-on glow beacon ring so drones stay easy to spot at distance (zero point-light cost)
+  const beaconRing = new THREE.Mesh(sharedGeometries.beaconRing, sharedMaterials.beaconRing);
+  beaconRing.position.y = 0.24;
+  visualRoot.add(beaconRing);
+
   // 7. Leader Halo Ring
   const leaderHalo = new THREE.Mesh(sharedGeometries.leaderRing, sharedMaterials.leaderHalo);
-  leaderHalo.position.y = 0.25;
+  leaderHalo.position.y = 0.26;
   leaderHalo.visible = false;
   visualRoot.add(leaderHalo);
 
   // 8. Selection Target Bracket
   const selectBracket = new THREE.Mesh(sharedGeometries.selectBracket, sharedMaterials.selectBracket);
-  selectBracket.position.y = 0.05;
+  selectBracket.position.y = 0.06;
   selectBracket.visible = false;
   visualRoot.add(selectBracket);
 
@@ -336,7 +380,7 @@ export function createProceduralDrone(id: number): Drone3DComposite {
   proximityRing.visible = false;
   group.add(proximityRing);
 
-  // 11. Ground Downwash Shadow / Airflow Projection Disc
+  // 11. Ground Downwash Shadow / Airflow Projection Disc (reuses shared geometry)
   const downwashMat = new THREE.MeshBasicMaterial({
     color: 0x050a12,
     transparent: true,
@@ -344,16 +388,75 @@ export function createProceduralDrone(id: number): Drone3DComposite {
     depthWrite: false,
     side: THREE.DoubleSide,
   });
-  const downwashGeo = new THREE.RingGeometry(0.1, 1.8, 24);
-  downwashGeo.rotateX(-Math.PI / 2);
-  const downwashDisc = new THREE.Mesh(downwashGeo, downwashMat);
+  const downwashDisc = new THREE.Mesh(sharedGeometries.downwash, downwashMat);
   downwashDisc.position.y = -0.5;
   group.add(downwashDisc);
 
   let propAngle = 0;
   let strobeTimer = 0;
+  let glbRotors: Array<{ node: THREE.Object3D; dir: number }> = [];
+  let currentAssetSource: 'procedural' | 'glb' = 'procedural';
+  let currentAssetId: string | undefined;
 
-  return {
+  const swapVisualModel = (glbClone: THREE.Group | null, assetId?: string) => {
+    while (glbSlot.children.length > 0) {
+      glbSlot.remove(glbSlot.children[0]);
+    }
+    glbRotors = [];
+
+    if (glbClone) {
+      const matchedRoots = new Set<THREE.Object3D>();
+      glbClone.traverse((child) => {
+        if (child.name && /^(rotor|prop)/i.test(child.name)) {
+          // Only spin top-level rotor nodes — never also push GLTFLoader split child meshes (Rotor_FL_1..4)
+          let ancestor: THREE.Object3D | null = child.parent;
+          let insideMatchedRotor = false;
+          while (ancestor && ancestor !== glbClone) {
+            if (matchedRoots.has(ancestor)) {
+              insideMatchedRotor = true;
+              break;
+            }
+            ancestor = ancestor.parent;
+          }
+          if (!insideMatchedRotor) {
+            matchedRoots.add(child);
+            const idx = glbRotors.length;
+            const dir = /_(FR|RL|1|3|5)\b/i.test(child.name) ? -1 : /_(FL|RR|0|2|4)\b/i.test(child.name) ? 1 : (idx % 2 === 0 ? 1 : -1);
+            glbRotors.push({ node: child, dir });
+          }
+        }
+        const mesh = child as THREE.Mesh;
+        if (mesh.isMesh) {
+          mesh.castShadow = true;
+          mesh.receiveShadow = false;
+          mesh.userData.droneId = id;
+        }
+      });
+      glbSlot.add(glbClone);
+      glbSlot.visible = true;
+      proceduralRoot.visible = false;
+      currentAssetSource = 'glb';
+      currentAssetId = assetId;
+    } else {
+      glbSlot.visible = false;
+      proceduralRoot.visible = true;
+      currentAssetSource = 'procedural';
+      currentAssetId = undefined;
+    }
+  };
+
+  const dispose = () => {
+    while (glbSlot.children.length > 0) {
+      glbSlot.remove(glbSlot.children[0]);
+    }
+    glbRotors = [];
+    proximityMat.dispose();
+    proximityWireMat.dispose();
+    proximityRingMat.dispose();
+    downwashMat.dispose();
+  };
+
+  const composite: Drone3DComposite = {
     group,
     propellers,
     leaderHalo,
@@ -362,7 +465,17 @@ export function createProceduralDrone(id: number): Drone3DComposite {
     chassisMesh,
     proximitySphere,
     proximityRing,
+    get currentAssetSource() {
+      return currentAssetSource;
+    },
+    get currentAssetId() {
+      return currentAssetId;
+    },
+    swapVisualModel,
+    dispose,
     update(pos, heading, pitch, roll, isLeader, isSelected, isFaulted, dt, proximityLevel = 0, avoidRadius = 2.4, groundY = 0, showSpheres = true) {
+      const nowMs = performance.now();
+
       // Position update
       group.position.set(pos.x, pos.y, pos.z);
 
@@ -375,87 +488,89 @@ export function createProceduralDrone(id: number): Drone3DComposite {
       const aglAltitude = Math.max(0.2, pos.y - groundY);
       if (aglAltitude < 60) {
         downwashDisc.visible = true;
-        // Position disc at ground elevation in local coordinates
-        downwashDisc.position.set(0, -aglAltitude + 0.05, 0);
-        // Keep downwash horizontal relative to ground regardless of drone tilt
+        downwashDisc.position.set(0, -aglAltitude + 0.08, 0);
         downwashDisc.rotation.x = -pitch;
         downwashDisc.rotation.z = -roll;
-        // Shadow expands and softens with altitude
         const shadowScale = 1.0 + Math.min(2.5, aglAltitude * 0.04);
         downwashDisc.scale.set(shadowScale, shadowScale, shadowScale);
-        downwashMat.opacity = Math.max(0.08, 0.45 * (1.0 - aglAltitude / 60));
+        downwashMat.opacity = Math.max(0.08, 0.42 * (1.0 - aglAltitude / 60));
       } else {
         downwashDisc.visible = false;
       }
 
-      // Animate propellers (spin fast unless faulted)
+      // Animate propellers / GLB rotors (spin fast unless faulted)
       const propSpeed = isFaulted ? 4.0 : 38.0;
       propAngle += propSpeed * dt;
-      propellers.forEach((p, idx) => {
-        p.rotation.y = propAngle * motorPositions[idx].dir;
-      });
+      if (currentAssetSource === 'glb' && glbRotors.length > 0) {
+        for (let i = 0; i < glbRotors.length; i++) {
+          glbRotors[i].node.rotation.y = propAngle * glbRotors[i].dir;
+        }
+      } else {
+        for (let i = 0; i < propellers.length; i++) {
+          propellers[i].rotation.y = propAngle * motorPositions[i].dir;
+        }
+      }
 
-      // Leader beacon visibility and subtle pulse
+      // Leader beacon visibility and subtle pulse (horizontal XZ ring spins around Y axis)
       leaderHalo.visible = isLeader;
       if (isLeader) {
-        leaderHalo.rotation.z += 1.5 * dt;
-        const scale = 1.0 + Math.sin(Date.now() * 0.006) * 0.12;
+        leaderHalo.rotation.y += 1.5 * dt;
+        const scale = 1.0 + Math.sin(nowMs * 0.006) * 0.12;
         leaderHalo.scale.set(scale, scale, scale);
       }
 
-      // Selection bracket animation
+      // Selection bracket animation (horizontal XZ ring spins around Y axis)
       selectBracket.visible = isSelected;
       if (isSelected) {
-        selectBracket.rotation.z -= 2.0 * dt;
+        selectBracket.rotation.y -= 2.0 * dt;
       }
 
       // Red Semi-Transparent Proximity Sphere Visualization
-      // Triggered when a drone enters the avoidBuffer distance of another drone, and can be toggled via UI
       if (showSpheres && proximityLevel > 0.01) {
         proximitySphere.visible = true;
         proximityWire.visible = true;
         proximityRing.visible = true;
 
-        // Vivid red semi-transparent shell
-        const redColor = 0xef4444; // Warning ruby red
-        const emissiveRed = 0xb91c1c; // Deep red glow
-        const wireColor = 0xfca5a5; // Soft red lattice overlay
+        const redColor = 0xef4444;
+        const emissiveRed = 0xb91c1c;
+        const wireColor = 0xfca5a5;
 
         proximityMat.color.setHex(redColor);
         proximityMat.emissive.setHex(emissiveRed);
         proximityWireMat.color.setHex(wireColor);
         proximityRingMat.color.setHex(redColor);
 
-        // Semi-transparent surface opacity: 0.30 - 0.65
         proximityMat.opacity = Math.min(0.65, 0.28 + proximityLevel * 0.35);
         proximityWireMat.opacity = Math.min(0.75, 0.35 + proximityLevel * 0.40);
         proximityRingMat.opacity = Math.min(0.90, 0.45 + proximityLevel * 0.45);
 
-        // Pulse scale based on proximity intensity and target buffer radius
-        const baseRadius = Math.max(3.0, avoidRadius); // Cleanly envelops the 2.8x scaled drone
+        const baseRadius = Math.max(3.6, avoidRadius);
         const scaleRatio = baseRadius / 2.4;
-        const pulseRate = 0.016;
-        const pulse = (1.0 + Math.sin(Date.now() * pulseRate) * (0.03 + proximityLevel * 0.05)) * scaleRatio;
+        const pulse = (1.0 + Math.sin(nowMs * 0.016) * (0.03 + proximityLevel * 0.05)) * scaleRatio;
 
         proximitySphere.scale.set(pulse, pulse, pulse);
         proximityWire.scale.set(pulse, pulse, pulse);
         proximityRing.scale.set(scaleRatio, scaleRatio, scaleRatio);
 
-        // Spin the hazard perimeter ring
-        proximityRing.rotation.z += (2.0 + proximityLevel * 2.0) * dt;
+        proximityRing.rotation.y += (2.0 + proximityLevel * 2.0) * dt;
       } else {
         proximitySphere.visible = false;
         proximityWire.visible = false;
         proximityRing.visible = false;
       }
 
-      // Strobe flash
+      // Strobe flash & fault state
       strobeTimer += dt;
       if (strobeTimer > 0.6) strobeTimer = 0;
       strobeTail.visible = isFaulted ? (strobeTimer < 0.3) : (strobeTimer < 0.1);
+      strobeTail.material = isFaulted ? sharedMaterials.strobeFault! : sharedMaterials.strobeTail!;
 
-      // Fault material switch
-      chassisMesh.material = isFaulted ? sharedMaterials.chassisFault! : sharedMaterials.chassis!;
+      if (currentAssetSource === 'procedural') {
+        chassisMesh.material = isFaulted ? sharedMaterials.chassisFault! : sharedMaterials.chassis!;
+      }
+      beaconRing.visible = !isLeader;
     }
   };
+
+  return composite;
 }

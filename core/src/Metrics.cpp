@@ -8,6 +8,7 @@ void Metrics::exportToJson(const std::string& filepath) const {
     if (!out) return;
 
     out << "{\n"
+        << "  \"schema_version\": 1,\n"
         << "  \"collisions\": " << getCollisions() << ",\n"
         << "  \"messages\": " << getMessages() << ",\n"
         << "  \"dropped_packets\": " << getPacketLoss() << ",\n"
@@ -15,6 +16,8 @@ void Metrics::exportToJson(const std::string& filepath) const {
         << "  \"leader_changes\": " << getLeaderChanges() << ",\n"
         << "  \"avg_battery\": " << getAverageBattery() << ",\n"
         << "  \"coverage_percent\": " << getCoveragePercentage() << ",\n"
+        << "  \"resolved_cells\": " << getResolvedCells() << ",\n"
+        << "  \"total_cells\": " << getTotalCells() << ",\n"
         << "  \"avg_tick_duration_ms\": " << getAverageTickDuration() << ",\n"
         << "  \"active_drones\": " << getActiveDrones() << "\n"
         << "}\n";

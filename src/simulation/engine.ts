@@ -779,91 +779,192 @@ export class HiveSimulationEngine {
       this.obstacles = generateScenarioObstacles(snapshot.scenarioId);
     }
 
-    const mappedDrones: DroneState[] = snapshot.drones.map((d) => {
+    const MAX_TRAIL_POINTS = 50;
+    const MAX_EVENTS = 200;
+    const MAX_FAULTS = 200;
+    const now = Date.now();
+    const existingDrones = this.drones;
+    const nextCount = snapshot.drones.length;
+
+    // Fast path: reuse existing DroneState objects and array when IDs align
+    existingDrones.length = nextCount;
+    let avgVelSum = 0;
+    let avgAltSum = 0;
+    let activeCount = 0;
+    let leaderId: number | null = null;
+
+    for (let i = 0; i < nextCount; i++) {
+      const d = snapshot.drones[i];
       // C++ Z-up -> Three.js Y-up
-      const position: Vec3D = { x: d.position[0], y: d.position[2], z: d.position[1] };
-      const velocity: Vec3D = { x: d.velocity[0], y: d.velocity[2], z: d.velocity[1] };
-      const acceleration: Vec3D = { x: d.acceleration[0], y: d.acceleration[2], z: d.acceleration[1] };
-      const speed = Math.sqrt(velocity.x * velocity.x + velocity.y * velocity.y + velocity.z * velocity.z);
-      const heading = speed > 0.05 ? Math.atan2(velocity.x, velocity.z) : d.orientation[2];
+      const px = d.position[0];
+      const py = d.position[2];
+      const pz = d.position[1];
+      const vx = d.velocity[0];
+      const vy = d.velocity[2];
+      const vz = d.velocity[1];
+      const ax = d.acceleration[0];
+      const ay = d.acceleration[2];
+      const az = d.acceleration[1];
+      const speed = Math.sqrt(vx * vx + vy * vy + vz * vz);
+      const heading = speed > 0.05 ? Math.atan2(vx, vz) : d.orientation[2];
       const hasFault = !d.isAlive || d.faults.motorFailed || d.faults.gpsFailed || d.faults.sensorsFailed;
-      const faultReasons: string[] = [];
-      if (!d.isAlive) faultReasons.push('OFFLINE');
-      if (d.faults.motorFailed) faultReasons.push('MOTOR_FAIL');
-      if (d.faults.gpsFailed) faultReasons.push('GPS_FAIL');
-      if (d.faults.sensorsFailed) faultReasons.push('SENSOR_FAIL');
-      if (d.faults.batteryDegradeRate > 1.0) faultReasons.push(`BAT_DEG_${d.faults.batteryDegradeRate}x`);
+      let faultType: string | undefined;
+      if (hasFault || d.faults.batteryDegradeRate > 1.0) {
+        const faultReasons: string[] = [];
+        if (!d.isAlive) faultReasons.push('OFFLINE');
+        if (d.faults.motorFailed) faultReasons.push('MOTOR_FAIL');
+        if (d.faults.gpsFailed) faultReasons.push('GPS_FAIL');
+        if (d.faults.sensorsFailed) faultReasons.push('SENSOR_FAIL');
+        if (d.faults.batteryDegradeRate > 1.0) faultReasons.push(`BAT_DEG_${d.faults.batteryDegradeRate}x`);
+        faultType = faultReasons.length > 0 ? faultReasons.join(', ') : undefined;
+      }
 
-      const trail: Vec3D[] = (d.trail || []).map((pt) => ({ x: pt[0], y: pt[2], z: pt[1] }));
+      const rawTrail = d.trail;
+      const rawTrailLen = rawTrail ? rawTrail.length : 0;
+      const trailStart = Math.max(0, rawTrailLen - MAX_TRAIL_POINTS);
+      const nextTrailLen = rawTrailLen > 0 ? rawTrailLen - trailStart : 1;
 
-      return {
-        id: d.id,
-        role: d.role,
-        state: mapCppBehaviorState(d.state, d.isAlive, hasFault),
-        position,
-        velocity,
-        acceleration,
-        heading,
-        pitch: d.orientation[1],
-        roll: d.orientation[0],
-        altitude: position.y,
-        battery: d.battery,
-        temperature: 36.0,
-        leaderId: d.leaderId,
-        neighborsCount: 0,
-        neighborIds: [],
-        signalRssi: -45,
-        packetLoss: 0,
-        lastBeaconTime: Date.now(),
-        trail: trail.length > 0 ? trail : [position],
-        isFaulted: hasFault,
-        faultType: faultReasons.length > 0 ? faultReasons.join(', ') : undefined,
-        targetOffset: { x: 0, y: 0, z: 0 },
-        speed
-      };
-    });
+      const existing = existingDrones[i];
+      if (existing && existing.id === d.id) {
+        existing.role = d.role;
+        existing.state = mapCppBehaviorState(d.state, d.isAlive, hasFault);
+        existing.position.x = px;
+        existing.position.y = py;
+        existing.position.z = pz;
+        existing.velocity.x = vx;
+        existing.velocity.y = vy;
+        existing.velocity.z = vz;
+        existing.acceleration.x = ax;
+        existing.acceleration.y = ay;
+        existing.acceleration.z = az;
+        existing.heading = heading;
+        existing.pitch = d.orientation[1];
+        existing.roll = d.orientation[0];
+        existing.altitude = py;
+        existing.battery = d.battery;
+        existing.leaderId = d.leaderId;
+        existing.lastBeaconTime = now;
+        existing.isFaulted = hasFault;
+        existing.faultType = faultType;
+        existing.speed = speed;
 
-    this.drones = mappedDrones;
-    this.targetDroneCount = mappedDrones.length;
+        const trail = existing.trail;
+        if (rawTrailLen > 0) {
+          for (let ti = 0; ti < nextTrailLen; ti++) {
+            const pt = rawTrail![trailStart + ti];
+            if (trail[ti]) {
+              trail[ti].x = pt[0];
+              trail[ti].y = pt[2];
+              trail[ti].z = pt[1];
+            } else {
+              trail[ti] = { x: pt[0], y: pt[2], z: pt[1] };
+            }
+          }
+          trail.length = nextTrailLen;
+        } else if (trail[0]) {
+          trail[0].x = px;
+          trail[0].y = py;
+          trail[0].z = pz;
+          trail.length = 1;
+        } else {
+          trail.push({ x: px, y: py, z: pz });
+        }
+      } else {
+        const trail: Vec3D[] = [];
+        if (rawTrailLen > 0) {
+          for (let ti = trailStart; ti < rawTrailLen; ti++) {
+            const pt = rawTrail![ti];
+            trail.push({ x: pt[0], y: pt[2], z: pt[1] });
+          }
+        } else {
+          trail.push({ x: px, y: py, z: pz });
+        }
 
-    const leader = mappedDrones.find((d) => d.role === 'LEADER' && !d.isFaulted);
-    if (leader) {
-      this.currentLeaderId = leader.id;
+        existingDrones[i] = {
+          id: d.id,
+          role: d.role,
+          state: mapCppBehaviorState(d.state, d.isAlive, hasFault),
+          position: { x: px, y: py, z: pz },
+          velocity: { x: vx, y: vy, z: vz },
+          acceleration: { x: ax, y: ay, z: az },
+          heading,
+          pitch: d.orientation[1],
+          roll: d.orientation[0],
+          altitude: py,
+          battery: d.battery,
+          temperature: 36.0,
+          leaderId: d.leaderId,
+          neighborsCount: 0,
+          neighborIds: [],
+          signalRssi: -45,
+          packetLoss: 0,
+          lastBeaconTime: now,
+          trail,
+          isFaulted: hasFault,
+          faultType,
+          targetOffset: { x: 0, y: 0, z: 0 },
+          speed
+        };
+      }
+
+      avgVelSum += speed;
+      avgAltSum += py;
+      if (!hasFault) {
+        activeCount++;
+        if (leaderId === null && d.role === 'LEADER') {
+          leaderId = d.id;
+        }
+      }
     }
 
-    this.events = snapshot.events.map((ev) => ({
-      id: ev.id,
-      tick: ev.tick,
-      timestamp: ev.timestamp,
-      severity: ev.severity,
-      subsystem: ev.subsystem,
-      nodeId: ev.nodeId,
-      message: ev.message,
-      latencyMs: 0
-    }));
+    this.targetDroneCount = nextCount;
+    if (leaderId !== null) {
+      this.currentLeaderId = leaderId;
+    }
 
-    this.activeFaults = snapshot.faults.map((f) => ({
-      id: f.id,
-      category: f.category,
-      target: f.target,
-      parameter: f.parameter,
-      timeActiveSeconds: 0,
-      swarmImpact: 'Reported by C++ SimEngine',
-      status: f.status,
-      droneId: f.droneId
-    }));
+    const eventsLen = Math.min(snapshot.events.length, MAX_EVENTS);
+    this.events.length = eventsLen;
+    for (let i = 0; i < eventsLen; i++) {
+      const ev = snapshot.events[i];
+      this.events[i] = {
+        id: ev.id,
+        tick: ev.tick,
+        timestamp: ev.timestamp,
+        severity: ev.severity,
+        subsystem: ev.subsystem,
+        nodeId: ev.nodeId,
+        message: ev.message,
+        latencyMs: 0
+      };
+    }
 
-    const avgVel = mappedDrones.reduce((s, d) => s + d.speed, 0) / Math.max(1, mappedDrones.length);
-    const avgAlt = mappedDrones.reduce((s, d) => s + d.altitude, 0) / Math.max(1, mappedDrones.length);
+    const faultsLen = Math.min(snapshot.faults.length, MAX_FAULTS);
+    this.activeFaults.length = faultsLen;
+    for (let i = 0; i < faultsLen; i++) {
+      const f = snapshot.faults[i];
+      this.activeFaults[i] = {
+        id: f.id,
+        category: f.category,
+        target: f.target,
+        parameter: f.parameter,
+        timeActiveSeconds: 0,
+        swarmImpact: 'Reported by C++ SimEngine',
+        status: f.status,
+        droneId: f.droneId
+      };
+    }
+
+    const avgVel = avgVelSum / Math.max(1, nextCount);
+    const avgAlt = avgAltSum / Math.max(1, nextCount);
     const m = snapshot.metrics;
     this.liveMetrics = {
-      activeCount: mappedDrones.filter((d) => !d.isFaulted).length,
-      totalCount: mappedDrones.length,
+      activeCount,
+      totalCount: nextCount,
       collisionCount: m.collisions,
       nearMissesCount: 0,
       coverageRatio: Math.round(m.coveragePercentage * 10) / 10,
-      resolvedCells: Math.round((m.coveragePercentage / 100) * 1600),
-      totalCells: 1600,
+      resolvedCells: m.resolvedCells ?? Math.round((m.coveragePercentage / 100) * (m.totalCells ?? 1600)),
+      totalCells: m.totalCells ?? 1600,
       avgBattery: Math.round(m.averageBattery * 10) / 10,
       avgVelocity: Math.round(avgVel * 10) / 10,
       avgAltitude: Math.round(avgAlt * 10) / 10,

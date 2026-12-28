@@ -30,6 +30,10 @@ public:
 
     void setAverageBattery(double b) { averageBattery.store(b, std::memory_order_relaxed); }
     void setCoveragePercentage(double c) { coveragePercentage.store(c, std::memory_order_relaxed); }
+    void setCoverageCells(uint32_t resolved, uint32_t total) {
+        resolvedCells.store(resolved, std::memory_order_relaxed);
+        totalCells.store(total, std::memory_order_relaxed);
+    }
     void setActiveDrones(uint32_t count) { activeDrones.store(count, std::memory_order_relaxed); }
 
     uint64_t getCollisions() const { return collisions.load(std::memory_order_relaxed); }
@@ -53,6 +57,8 @@ public:
 
     double getAverageBattery() const { return averageBattery.load(std::memory_order_relaxed); }
     double getCoveragePercentage() const { return coveragePercentage.load(std::memory_order_relaxed); }
+    uint32_t getResolvedCells() const { return resolvedCells.load(std::memory_order_relaxed); }
+    uint32_t getTotalCells() const { return totalCells.load(std::memory_order_relaxed); }
     uint32_t getActiveDrones() const { return activeDrones.load(std::memory_order_relaxed); }
 
     void exportToJson(const std::string& filepath) const;
@@ -68,6 +74,8 @@ private:
 
     std::atomic<double> averageBattery{100.0};
     std::atomic<double> coveragePercentage{0.0};
+    std::atomic<uint32_t> resolvedCells{0};
+    std::atomic<uint32_t> totalCells{0};
 
     std::atomic<double> tickDurationTotal{0.0};
     std::atomic<uint64_t> tickCount{0};

@@ -1,6 +1,7 @@
 #include <gtest/gtest.h>
 #include "hive/Replay.hpp"
 #include <cstdio> // for remove()
+#include <fstream>
 
 using namespace hive;
 
@@ -106,4 +107,110 @@ TEST_F(ReplayTest, ControllerPlayback) {
     controller.update(0.1); // shouldn't advance
     EXPECT_EQ(controller.getCurrentFrameIndex(), 9);
     EXPECT_DOUBLE_EQ(controller.getCurrentTime(), 0.9);
+}
+
+TEST_F(ReplayTest, V2RoundTripWithMetadataEventsCommandsAndFaults) {
+    ReplayRecorder recorder;
+    recorder.setMetadata(424242ULL, 0.05, "scenario-storm-01");
+    recorder.recordEventMarker({1, 0.05, "WARN", "GPS degraded"});
+    recorder.recordCommandInput({2, 0.10, "req-1", "inject_fault", R"({"id":7,"fault":"motor"})"});
+
+    DroneState d;
+    d.id = 7;
+    d.position = Vec3(1, 2, 3);
+    d.isAlive = false;
+    d.motorFailed = true;
+    d.gpsFailed = true;
+    d.sensorsFailed = true;
+    d.batteryDegradeRate = 2.5;
+    recorder.recordFrame(1, 0.05, {d});
+
+    ASSERT_EQ(recorder.getSeed(), 424242ULL);
+    ASSERT_DOUBLE_EQ(recorder.getDt(), 0.05);
+    ASSERT_EQ(recorder.getScenarioId(), "scenario-storm-01");
+    ASSERT_EQ(recorder.getEventMarkers().size(), 1);
+    ASSERT_EQ(recorder.getCommandLog().size(), 1);
+    ASSERT_TRUE(recorder.saveToFile(testFilename));
+
+    ReplayReader reader;
+    ASSERT_TRUE(reader.loadFromFile(testFilename));
+    EXPECT_EQ(reader.getVersion(), 2);
+    EXPECT_EQ(reader.getSeed(), 424242ULL);
+    EXPECT_DOUBLE_EQ(reader.getDt(), 0.05);
+    EXPECT_EQ(reader.getScenarioId(), "scenario-storm-01");
+
+    ASSERT_EQ(reader.getEventMarkers().size(), 1);
+    EXPECT_EQ(reader.getEventMarkers()[0].tick, 1);
+    EXPECT_DOUBLE_EQ(reader.getEventMarkers()[0].timestamp, 0.05);
+    EXPECT_EQ(reader.getEventMarkers()[0].severity, "WARN");
+    EXPECT_EQ(reader.getEventMarkers()[0].message, "GPS degraded");
+
+    ASSERT_EQ(reader.getCommandLog().size(), 1);
+    EXPECT_EQ(reader.getCommandLog()[0].tick, 2);
+    EXPECT_DOUBLE_EQ(reader.getCommandLog()[0].timestamp, 0.10);
+    EXPECT_EQ(reader.getCommandLog()[0].requestId, "req-1");
+    EXPECT_EQ(reader.getCommandLog()[0].command, "inject_fault");
+    EXPECT_EQ(reader.getCommandLog()[0].payload, R"({"id":7,"fault":"motor"})");
+
+    ASSERT_EQ(reader.getFrameCount(), 1);
+    const auto& loaded = reader.getFrame(0).drones[0];
+    EXPECT_FALSE(loaded.isAlive);
+    EXPECT_TRUE(loaded.motorFailed);
+    EXPECT_TRUE(loaded.gpsFailed);
+    EXPECT_TRUE(loaded.sensorsFailed);
+    EXPECT_DOUBLE_EQ(loaded.batteryDegradeRate, 2.5);
+
+    recorder.clear();
+    EXPECT_TRUE(recorder.getFrames().empty());
+    EXPECT_TRUE(recorder.getEventMarkers().empty());
+    EXPECT_TRUE(recorder.getCommandLog().empty());
+}
+
+TEST_F(ReplayTest, LegacyV1ArrayLoadCompatibility) {
+    {
+        std::ofstream out(testFilename);
+        out << R"([{"tick":5,"timestamp":0.5,"drones":[{"id":3,"position":{"x":1,"y":2,"z":3},"velocity":{"x":0,"y":0,"z":0},"acceleration":{"x":0,"y":0,"z":0},"orientation":{"x":0,"y":0,"z":0},"role":0,"leaderId":0,"battery":80.0,"state":0}]}])";
+    }
+
+    ReplayReader reader;
+    ASSERT_TRUE(reader.loadFromFile(testFilename));
+    EXPECT_EQ(reader.getVersion(), 1);
+    EXPECT_EQ(reader.getSeed(), 0ULL);
+    EXPECT_DOUBLE_EQ(reader.getDt(), 0.0);
+    EXPECT_TRUE(reader.getScenarioId().empty());
+    EXPECT_TRUE(reader.getEventMarkers().empty());
+    EXPECT_TRUE(reader.getCommandLog().empty());
+    ASSERT_EQ(reader.getFrameCount(), 1);
+    const auto& d = reader.getFrame(0).drones[0];
+    EXPECT_EQ(d.id, 3);
+    EXPECT_TRUE(d.isAlive);
+    EXPECT_FALSE(d.motorFailed);
+    EXPECT_DOUBLE_EQ(d.batteryDegradeRate, 1.0);
+}
+
+TEST_F(ReplayTest, RejectsUnknownVersion) {
+    {
+        std::ofstream out(testFilename);
+        out << R"({"version":99,"frames":[]})";
+    }
+
+    ReplayReader reader;
+    EXPECT_FALSE(reader.loadFromFile(testFilename));
+}
+
+TEST_F(ReplayTest, SetMaxFramesEvictsOldest) {
+    ReplayRecorder recorder;
+    EXPECT_EQ(recorder.getMaxFrames(), 1000u);
+    recorder.setMaxFrames(3);
+    EXPECT_EQ(recorder.getMaxFrames(), 3u);
+
+    for (uint64_t i = 0; i < 5; ++i) {
+        recorder.recordFrame(i, i * 0.1, {});
+    }
+
+    const auto& frames = recorder.getFrames();
+    ASSERT_EQ(frames.size(), 3u);
+    EXPECT_EQ(frames[0].tick, 2u);
+    EXPECT_EQ(frames[1].tick, 3u);
+    EXPECT_EQ(frames[2].tick, 4u);
 }

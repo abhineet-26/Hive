@@ -226,6 +226,32 @@ TEST(ProtocolContractTest, ValidatesScenarioFormationSpeedAndNetworkCommands) {
         "command": "replay_start", "payload": {}
     })");
     EXPECT_TRUE(repOk.ok);
+
+    auto repSaveOk = hive::protocol::parseAndValidateCommand(R"({
+        "version": 1, "type": "control_command", "requestId": "rp2",
+        "command": "replay_save", "payload": { "filename": "run_01.json" }
+    })");
+    EXPECT_TRUE(repSaveOk.ok);
+
+    auto repSaveBad = hive::protocol::parseAndValidateCommand(R"({
+        "version": 1, "type": "control_command", "requestId": "rp3",
+        "command": "replay_save", "payload": { "filename": "../../etc/passwd" }
+    })");
+    EXPECT_FALSE(repSaveBad.ok);
+    EXPECT_EQ(repSaveBad.errorResult.error->code, "INVALID_PAYLOAD");
+
+    auto netExtOk = hive::protocol::parseAndValidateCommand(R"({
+        "version": 1, "type": "control_command", "requestId": "n2",
+        "command": "inject_network_fault", "payload": { "duplicateRatePercent": 15.0, "blackout": true }
+    })");
+    EXPECT_TRUE(netExtOk.ok);
+
+    auto netDupBad = hive::protocol::parseAndValidateCommand(R"({
+        "version": 1, "type": "control_command", "requestId": "n3",
+        "command": "inject_network_fault", "payload": { "duplicateRatePercent": 200.0 }
+    })");
+    EXPECT_FALSE(netDupBad.ok);
+    EXPECT_EQ(netDupBad.errorResult.error->code, "OUT_OF_RANGE");
 }
 
 TEST(ProtocolContractTest, SnapshotIncludesExtendedBridgeMetadata) {

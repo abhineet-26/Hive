@@ -32,7 +32,9 @@ export type BridgeCommandName =
   | 'inject_network_fault'
   | 'clear_faults'
   | 'replay_start'
-  | 'replay_stop';
+  | 'replay_stop'
+  | 'replay_clear'
+  | 'replay_save';
 
 export interface BridgeDroneFaults {
   motorFailed: boolean;
@@ -65,6 +67,8 @@ export interface BridgeMetrics {
   leaderChanges: number;
   averageBattery: number;
   coveragePercentage: number;
+  resolvedCells?: number;
+  totalCells?: number;
   averageTickDurationMs: number;
   averageRecoveryTimeMs: number;
   tickCount: number;
@@ -92,6 +96,8 @@ export interface BridgeFault {
 export interface BridgeNetworkFault {
   latencyMs: number;
   packetLossPercent: number;
+  duplicateRatePercent?: number;
+  blackout?: boolean;
 }
 
 export interface BridgeReplayStatus {

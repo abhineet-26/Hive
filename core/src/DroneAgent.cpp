@@ -50,6 +50,9 @@ void DroneAgent::tick(double dt, const std::vector<DroneState>& peers, const Env
         // 1. Receive from bus
         std::vector<Message> msgs = m_bus->receive(m_state.id);
         for (const auto& msg : msgs) {
+            if (msg.version != 1) {
+                continue;
+            }
             if (msg.type == MessageType::TAG_BEACON && msg.payload.size() >= 120) {
                 DroneState state;
                 size_t offset = 0;
@@ -76,14 +79,20 @@ void DroneAgent::tick(double dt, const std::vector<DroneState>& peers, const Env
                 bool found = false;
                 for (auto& peer : m_peerCache) {
                     if (peer.state.id == state.id) {
+                        found = true;
+                        if (msg.sequence > 0 && peer.lastSequence >= msg.sequence) {
+                            break;
+                        }
                         peer.state = state;
                         peer.lastSeenTime = m_currentTime;
-                        found = true;
+                        if (msg.sequence > 0) {
+                            peer.lastSequence = msg.sequence;
+                        }
                         break;
                     }
                 }
                 if (!found) {
-                    m_peerCache.push_back({state, m_currentTime});
+                    m_peerCache.push_back({state, m_currentTime, msg.sequence});
                 }
             }
         }
@@ -155,7 +164,9 @@ void DroneAgent::tick(double dt, const std::vector<DroneState>& peers, const Env
     // 5. Broadcast
     if (m_bus) {
         Message outMsg;
+        outMsg.version = 1;
         outMsg.senderId = m_state.id;
+        outMsg.sequence = ++m_txSequence;
         outMsg.timestamp = m_currentTime;
         outMsg.type = MessageType::TAG_BEACON;
         

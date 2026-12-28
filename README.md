@@ -2,9 +2,18 @@
 
 HIVE is a decentralized multi-drone swarm simulation, LLM-assisted mission-control platform, and browser-based 3D digital twin.
 
-- **Authoritative C++20 Simulation Core** (`core/`): `SimEngine`, `DroneAgent`, `Coordinator`, `Avoider`, `Motion`, `Environment`, `SpatialPartition`, `MessageBus` (`InProcessMessageBus`, `UdpMessageBus`), `SensorSuite`, `FaultInjector`, `Metrics`, and `Replay`.
+- **Authoritative C++20 Simulation Core** (`core/`): `SimEngine`, `DroneAgent`, `Coordinator`, `Avoider`, `Motion`, `Environment`, `SpatialPartition`, `CoverageGrid` (40×40 spatial grid), `MessageBus` (`InProcessMessageBus`, `UdpMessageBus`), `SensorSuite`, `FaultInjector`, `Metrics`, and `Replay`.
 - **C++ Crow Bridge** (`bridge/`): Versioned JSON WebSocket boundary (`ws://localhost:9002/ws`) + HTTP health endpoint (`http://localhost:9002/health`). See [bridge/PROTOCOL.md](bridge/PROTOCOL.md).
 - **Browser 3D Client & LLM Console** (`src/`, `server.ts`): React 19 + TypeScript + Vite + Three.js cockpit running at repo root. Connects live to `hive_server` when available and clearly displays `MOCK` / `STALE` / `LIVE` mode.
+
+## Implemented Subsystems
+
+- **Phase 2 — Messaging & Network Faults**: Bounded, thread-safe `InProcessMessageBus` (mutex-guarded history ring with per-receiver cursors), sequence/stale-message rejection in agents, and `FaultInjector` support for packet drop, latency, duplicate rate, and full blackout.
+- **Phase 3 — Coverage & Metrics**: 40×40 spatial `CoverageGrid` tracking `resolvedCells` / `totalCells` and versioned `Metrics` JSON export (`schema_version: 1`).
+- **Phase 4 — Replay (HIVE-REC v2)**: Structured replay recording/loading storing `version: 2`, `mode: "recorded_snapshot_playback"`, `seed`, `dt`, `scenarioId`, `events`, `commands`, and `frames`, controllable over the bridge via `replay_start`, `replay_stop`, `replay_clear`, and `replay_save`.
+- **Phase 6 — Server-Side LLM Adapter**: Express backend (`server.ts`, `server/llmAdapter.ts`) handling Gemini or deterministic fallback mission planning with protocol v1 validation and a bounded audit log exposed at `GET /api/mission-audit`.
+- **Phase 7 — Optional 3D Assets**: Optional low-poly PBR GLB assets under `public/assets/models/` generated via Blender scripts under `blender/`, with procedural geometry fallback so Blender is never required at runtime.
+- **WebGL Quality Tiers**: Live `ECO` / `AUTO` / `HIGH` render quality selector in the 3D viewport (force low-end mode on load with `?quality=low`).
 
 ## Repository Layout Decision
 
@@ -15,39 +24,50 @@ The React/Vite frontend intentionally remains at the repository root (`src/`, `i
 ### Using CMake (standard)
 
 ```bash
-cmake -S . -B build -G Ninja
-cmake --build build
-ctest --test-dir build --output-on-failure
+cmake -S . -B build_cmake -G Ninja
+cmake --build build_cmake
+ctest --test-dir build_cmake --output-on-failure
 ```
 
 Sanitizer builds:
 
 ```bash
-cmake -S . -B build_asan -DHIVE_SANITIZE=ON -DHIVE_SANITIZE_TYPE=asan && cmake --build build_asan && ctest --test-dir build_asan --output-on-failure
-cmake -S . -B build_tsan -DHIVE_SANITIZE=ON -DHIVE_SANITIZE_TYPE=tsan && cmake --build build_tsan && ctest --test-dir build_tsan --output-on-failure
-cmake -S . -B build_ubsan -DHIVE_SANITIZE=ON -DHIVE_SANITIZE_TYPE=ubsan && cmake --build build_ubsan && ctest --test-dir build_ubsan --output-on-failure
+cmake -S . -B build_cmake_asan -DHIVE_SANITIZE=ON -DHIVE_SANITIZE_TYPE=asan && cmake --build build_cmake_asan && ctest --test-dir build_cmake_asan --output-on-failure
+cmake -S . -B build_cmake_tsan -DHIVE_SANITIZE=ON -DHIVE_SANITIZE_TYPE=tsan && cmake --build build_cmake_tsan && ctest --test-dir build_cmake_tsan --output-on-failure
+cmake -S . -B build_cmake_ubsan -DHIVE_SANITIZE=ON -DHIVE_SANITIZE_TYPE=ubsan && cmake --build build_cmake_ubsan && ctest --test-dir build_cmake_ubsan --output-on-failure
 ```
 
 ### Run the Live Bridge Server
 
 ```bash
-./build/bridge/hive_server 9002 24
+./build_cmake/bridge/hive_server 9002 24
 ```
 
 - WebSocket endpoint: `ws://localhost:9002/ws`
 - Health check: `http://localhost:9002/health`
 
-## Running the Browser Client
+## Running & Testing the Browser Client
 
 ```bash
 npm install
+npm run lint
+npm test
+npm run build
 npm run dev
 ```
 
 - Optional: set `GEMINI_API_KEY` in `.env.local` for live Gemini mission-planning proposals via `server.ts` (otherwise deterministic fallback parsing is used).
 - Optional: set `VITE_HIVE_WS_URL` (defaults to `ws://localhost:9002/ws`) to point the browser at a different bridge host/port.
+- Optional: append `?quality=low` to the browser URL to start the 3D scene in `ECO` quality mode.
+- Audit log: `GET http://localhost:3000/api/mission-audit` returns the bounded server-side LLM audit log (no credentials or raw secrets stored).
 
 The frontend automatically connects to `ws://localhost:9002/ws`. If the C++ bridge is offline, the UI stays usable in visibly labeled **`MOCK`** mode and promotes to **`LIVE`** as soon as the first valid protocol v1 snapshot arrives.
+
+## CI
+
+GitHub Actions (`.github/workflows/ci.yml`) runs on pushes and pull requests to `main`:
+- **C++ Engine & Contract Tests**: configures, builds, and runs `ctest` across `core/` and `bridge/`.
+- **Web Build & LLM Adapter Tests**: runs `npm run lint`, `npm run build`, and `node --experimental-strip-types --test tests/*.test.mjs`.
 
 ## Architecture Invariants
 

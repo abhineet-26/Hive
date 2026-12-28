@@ -13,6 +13,7 @@
 #include <cmath>
 #include <csignal>
 #include <ctime>
+#include <filesystem>
 #include <iomanip>
 #include <iostream>
 #include <memory>
@@ -129,6 +130,9 @@ struct ServerState {
         events.insert(events.begin(), std::move(ev));
         if (events.size() > 80) {
             events.pop_back();
+        }
+        if (isRecording && recorder) {
+            recorder->recordEventMarker({tick, timestamp, severity, msg});
         }
     }
 
@@ -394,10 +398,21 @@ CommandResult processCommand(std::shared_ptr<SimEngine>& engine, Environment& en
         if (payload.contains("latencyMs")) {
             state.networkFault.latencyMs = std::max(0.0, payload["latencyMs"].get<double>());
         }
+        if (payload.contains("duplicateRatePercent")) {
+            state.networkFault.duplicateRatePercent = std::clamp(payload["duplicateRatePercent"].get<double>(), 0.0, 100.0);
+        }
+        if (payload.contains("blackout")) {
+            state.networkFault.blackout = payload["blackout"].get<bool>();
+        }
         state.faultInjector->setDropRate(state.networkFault.packetLossPercent / 100.0);
         state.faultInjector->setLatency(std::chrono::milliseconds(static_cast<long long>(state.networkFault.latencyMs)));
+        state.faultInjector->setDuplicateRate(state.networkFault.duplicateRatePercent / 100.0);
+        state.faultInjector->setBlackout(state.networkFault.blackout);
         std::ostringstream desc;
-        desc << "+" << state.networkFault.latencyMs << "ms / " << state.networkFault.packetLossPercent << "% loss";
+        desc << "+" << state.networkFault.latencyMs << "ms / "
+             << state.networkFault.packetLossPercent << "% loss / "
+             << state.networkFault.duplicateRatePercent << "% dup"
+             << (state.networkFault.blackout ? " / BLACKOUT" : "");
         state.pushFault("Network", "Swarm Mesh", desc.str());
         state.pushEvent("WARN", "MESH-UDP", "FLEET-ALL", "Network fault profile configured: " + desc.str());
         sendImmediateSnapshot = true;
@@ -410,7 +425,36 @@ CommandResult processCommand(std::shared_ptr<SimEngine>& engine, Environment& en
         state.networkFault = {};
         state.faultInjector->setDropRate(0.0);
         state.faultInjector->setLatency(std::chrono::milliseconds(0));
+        state.faultInjector->setDuplicateRate(0.0);
+        state.faultInjector->setBlackout(false);
         state.pushEvent("INFO", "SIM-CORE", "HOST-DAEMON", "All active faults cleared and drones restored.");
+        sendImmediateSnapshot = true;
+        return CommandResult::accept(cmd.requestId, cmd.command);
+    }
+
+    if (cmd.command == "replay_clear") {
+        if (state.recorder) {
+            state.recorder->clear();
+        }
+        state.pushEvent("INFO", "SIM-CORE", "REPLAY-REC", "Replay buffer cleared.");
+        sendImmediateSnapshot = true;
+        return CommandResult::accept(cmd.requestId, cmd.command);
+    }
+
+    if (cmd.command == "replay_save") {
+        if (!state.recorder) {
+            return CommandResult::reject(cmd.requestId, cmd.command, "EXECUTION_FAILED", "no replay recorder active");
+        }
+        std::string fname = payload.contains("filename")
+            ? payload["filename"].get<std::string>()
+            : ("hive_rec_" + state.scenarioId + ".json");
+        std::filesystem::create_directories("/tmp/hive_replays");
+        const std::string outPath = "/tmp/hive_replays/" + fname;
+        state.recorder->setMetadata(0, 0.02, state.scenarioId);
+        if (!state.recorder->saveToFile(outPath)) {
+            return CommandResult::reject(cmd.requestId, cmd.command, "EXECUTION_FAILED", "failed to save replay file");
+        }
+        state.pushEvent("INFO", "SIM-CORE", "REPLAY-REC", "Saved HIVE-REC v2 replay to " + outPath);
         sendImmediateSnapshot = true;
         return CommandResult::accept(cmd.requestId, cmd.command);
     }
@@ -478,6 +522,8 @@ int main(int argc, char** argv) {
             auto result = processCommand(engine, env, state, cmd, sendImmediate);
             if (!result.accepted) {
                 state.pushEvent("WARN", "SIM-CORE", "BRIDGE-GATE", "Rejected " + cmd.command + " (" + result.requestId + "): " + result.error->code);
+            } else if (state.isRecording && state.recorder && cmd.command != "get_status") {
+                state.recorder->recordCommandInput({state.tick, state.timestamp, cmd.requestId, cmd.command, cmd.payload});
             }
             bridge.broadcastCommandResult(result);
         }

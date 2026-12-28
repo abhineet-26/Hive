@@ -1,5 +1,6 @@
 #pragma once
 
+#include "hive/CoverageGrid.hpp"
 #include "hive/DroneAgent.hpp"
 #include "hive/Environment.hpp"
 #include "hive/Metrics.hpp"
@@ -23,7 +24,8 @@ public:
 
     const std::vector<std::unique_ptr<DroneAgent>>& getAgents() const { return m_agents; }
     const Environment& getEnvironment() const { return m_environment; }
-    void setEnvironment(const Environment& env) { m_environment = env; }
+    void setEnvironment(const Environment& env);
+    const CoverageGrid& getCoverageGrid() const { return m_coverageGrid; }
     void setAgentWaypoint(uint32_t droneId, const Vec3& waypoint);
     std::shared_ptr<Metrics> getMetrics() const { return m_metrics; }
     
@@ -48,6 +50,7 @@ public:
 
 private:
     Environment m_environment;
+    CoverageGrid m_coverageGrid;
     std::shared_ptr<Metrics> m_metrics;
     std::shared_ptr<MessageBus> m_peerBus;
     std::vector<std::unique_ptr<DroneAgent>> m_agents;
