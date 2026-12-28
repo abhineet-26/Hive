@@ -2,6 +2,7 @@
 
 #include "hive/DroneState.hpp"
 #include "hive/Metrics.hpp"
+#include <array>
 #include <cstdint>
 #include <memory>
 #include <optional>
@@ -16,6 +17,18 @@ inline constexpr int MIN_SPAWN_COUNT = 1;
 inline constexpr int MAX_SPAWN_COUNT = 250;
 inline constexpr double MIN_BATTERY_MULTIPLIER = 0.1;
 inline constexpr double MAX_BATTERY_MULTIPLIER = 50.0;
+inline constexpr double MIN_WIND_SPEED = -30.0;
+inline constexpr double MAX_WIND_SPEED = 30.0;
+inline constexpr double MIN_GPS_NOISE = 0.0;
+inline constexpr double MAX_GPS_NOISE = 50.0;
+inline constexpr double MIN_IMU_NOISE = 0.0;
+inline constexpr double MAX_IMU_NOISE = 10.0;
+inline constexpr double MIN_COMPASS_NOISE = 0.0;
+inline constexpr double MAX_COMPASS_NOISE = 1.5;
+inline constexpr double MIN_BAROMETER_NOISE = 0.0;
+inline constexpr double MAX_BAROMETER_NOISE = 20.0;
+inline constexpr double MIN_SENSOR_RANGE = 5.0;
+inline constexpr double MAX_SENSOR_RANGE = 500.0;
 inline constexpr size_t MAX_SNAPSHOT_TRAIL_POINTS = 20;
 
 struct ProtocolError {
@@ -88,6 +101,24 @@ struct BridgeReplayStatus {
     uint64_t latestTick = 0;
 };
 
+struct BridgeWeatherState {
+    std::string condition = "clear";  // "clear" | "rainy" | "foggy"
+    std::array<double, 3> wind = {0.0, 0.0, 0.0};
+    double visibilityMeters = 1000.0;
+    double dragMultiplier = 1.0;
+    double batteryMultiplier = 1.0;
+    bool isNight = false;
+};
+
+struct BridgeSensorConfig {
+    double gpsNoise = 1.5;
+    double imuNoise = 0.2;
+    double compassNoise = 0.05;
+    double barometerNoise = 0.5;
+    double lidarRange = 100.0;
+    double cameraRange = 200.0;
+};
+
 struct BridgeSnapshot {
     uint64_t simulationTick = 0;
     double simulationTimeSeconds = 0.0;
@@ -97,6 +128,8 @@ struct BridgeSnapshot {
     double speedMultiplier = 1.0;
     BridgeNetworkFault networkFault;
     BridgeReplayStatus replay;
+    BridgeWeatherState weather;
+    BridgeSensorConfig sensorConfig;
     std::vector<DroneState> drones;
     std::shared_ptr<Metrics> metrics;
     std::vector<BridgeEvent> events;

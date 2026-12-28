@@ -1,12 +1,15 @@
 import React, { useState } from 'react';
 import { SCENARIO_CATALOG } from '../../simulation/scenarios';
 import { simulationEngine } from '../../simulation/engine';
+import { hiveBridgeClient } from '../../transport/hiveBridgeClient';
+import { BridgeDataMode } from '../../types/protocol';
 import { ScenarioId, SimulationControlState, WeatherCondition } from '../../types/simulation';
 
 interface EnvironmentViewProps {
   activeScenarioId: ScenarioId;
   onSelectScenario: (id: ScenarioId) => void;
   controls?: SimulationControlState;
+  dataMode?: BridgeDataMode;
   onUpdateControls?: (updates: Partial<SimulationControlState>) => void;
 }
 
@@ -14,30 +17,120 @@ export const EnvironmentView: React.FC<EnvironmentViewProps> = ({
   activeScenarioId,
   onSelectScenario,
   controls,
+  dataMode = 'MOCK',
   onUpdateControls,
 }) => {
   const current = SCENARIO_CATALOG[activeScenarioId] || SCENARIO_CATALOG['GRID-07'];
 
-  const currentWeather: WeatherCondition = controls?.weather || 'clear';
+  const currentWeather: WeatherCondition = controls?.weather || simulationEngine.weatherState.condition || 'clear';
+  const authWeather = simulationEngine.weatherState;
+  const authSensors = simulationEngine.sensorConfig;
+  const isLive = dataMode === 'LIVE';
 
-  const [windSpeed, setWindSpeed] = useState(current.windSpeed);
-  const [windBearing, setWindBearing] = useState(current.windBearing);
-  const [gustTurbulence, setGustTurbulence] = useState(3.8);
-  const [solarLux, setSolarLux] = useState(current.ambientLux);
-  const [thermalConvection, setThermalConvection] = useState(true);
+  const [windX, setWindX] = useState(authWeather.wind[0]);
+  const [windY, setWindY] = useState(authWeather.wind[1]);
+  const [windZ, setWindZ] = useState(authWeather.wind[2]);
+  const [isNight, setIsNight] = useState(authWeather.isNight);
+  const [weatherStatusMsg, setWeatherStatusMsg] = useState<string | null>(null);
+
+  const [gpsNoise, setGpsNoise] = useState(authSensors.gpsNoise);
+  const [imuNoise, setImuNoise] = useState(authSensors.imuNoise);
+  const [compassNoise, setCompassNoise] = useState(authSensors.compassNoise);
+  const [barometerNoise, setBarometerNoise] = useState(authSensors.barometerNoise);
+  const [lidarRange, setLidarRange] = useState(authSensors.lidarRange);
+  const [cameraRange, setCameraRange] = useState(authSensors.cameraRange);
+  const [sensorStatusMsg, setSensorStatusMsg] = useState<string | null>(null);
+
   const [deploySuccess, setDeploySuccess] = useState(false);
+
+  const windSpeed = Math.sqrt(windX * windX + windY * windY + windZ * windZ);
+  const windBearing = Math.round(((Math.atan2(windX, windY) * 180) / Math.PI + 360) % 360);
+
+  const sendWeatherUpdate = async (
+    condition: WeatherCondition,
+    nextWindX: number,
+    nextWindY: number,
+    nextWindZ: number,
+    nextIsNight: boolean
+  ) => {
+    if (isLive) {
+      const res = await hiveBridgeClient.sendCommand('set_weather', {
+        condition,
+        windX: nextWindX,
+        windY: nextWindY,
+        windZ: nextWindZ,
+        isNight: nextIsNight,
+      });
+      setWeatherStatusMsg(
+        res.status === 'accepted'
+          ? `ACCEPTED (${res.requestId}): set_weather ${condition}`
+          : `REJECTED: ${res.error?.message || res.error?.code}`
+      );
+      return;
+    }
+    simulationEngine.weatherState = {
+      ...simulationEngine.weatherState,
+      condition,
+      wind: [nextWindX, nextWindY, nextWindZ],
+      isNight: nextIsNight,
+    };
+    simulationEngine.notify();
+    setWeatherStatusMsg(`[MOCK] Applied weather ${condition.toUpperCase()} locally.`);
+  };
 
   const handleSelectWeather = (w: WeatherCondition) => {
     onUpdateControls?.({ weather: w });
+    if (!isLive) {
+      simulationEngine.weatherState = { ...simulationEngine.weatherState, condition: w };
+      setWeatherStatusMsg(`[MOCK] Weather set to ${w.toUpperCase()}.`);
+    } else {
+      setWeatherStatusMsg(`Sending set_weather (${w})...`);
+    }
   };
 
-  const handleDeployToEngine = () => {
-    simulationEngine.initScenario(activeScenarioId);
+  const handleToggleNight = () => {
+    const nextNight = !isNight;
+    setIsNight(nextNight);
+    void sendWeatherUpdate(currentWeather, windX, windY, windZ, nextNight);
+  };
+
+  const handleApplyWeather = () => {
+    void sendWeatherUpdate(currentWeather, windX, windY, windZ, isNight);
+  };
+
+  const handleApplySensors = async () => {
+    const payload = {
+      gpsNoise,
+      imuNoise,
+      compassNoise,
+      barometerNoise,
+      lidarRange,
+      cameraRange,
+    };
+    if (isLive) {
+      const res = await hiveBridgeClient.sendCommand('set_sensor_config', payload);
+      setSensorStatusMsg(
+        res.status === 'accepted'
+          ? `ACCEPTED (${res.requestId}): set_sensor_config`
+          : `REJECTED: ${res.error?.message || res.error?.code}`
+      );
+      return;
+    }
+    simulationEngine.sensorConfig = { ...payload };
+    simulationEngine.notify();
+    setSensorStatusMsg('[MOCK] Applied sensor config locally.');
+  };
+
+  const handleDeployToEngine = async () => {
+    await sendWeatherUpdate(currentWeather, windX, windY, windZ, isNight);
+    if (!isLive) {
+      simulationEngine.initScenario(activeScenarioId);
+    }
     simulationEngine.addEvent(
       'INFO',
       'SIM-CORE',
       'HOST-DAEMON',
-      `Environment parameters deployed: Wind ${windSpeed} m/s @ ${windBearing}°, Weather condition ${currentWeather.toUpperCase()}.`
+      `Environment parameters deployed: Wind (${windX.toFixed(1)}, ${windY.toFixed(1)}, ${windZ.toFixed(1)}) m/s, Weather ${currentWeather.toUpperCase()}, ${isNight ? 'NIGHT' : 'DAY'}.`
     );
     setDeploySuccess(true);
     setTimeout(() => setDeploySuccess(false), 2000);
@@ -65,11 +158,12 @@ export const EnvironmentView: React.FC<EnvironmentViewProps> = ({
         <div className="flex items-center gap-2">
           <button
             onClick={() => {
-              setWindSpeed(8.4);
-              setWindBearing(45);
-              setGustTurbulence(3.8);
+              setWindX(0);
+              setWindY(0);
+              setWindZ(0);
+              setIsNight(false);
             }}
-            className="px-2.5 py-1.5 bg-[#101925] border border-[#2A384A] hover:border-[#8ad2ff]/40 text-[#9BAABD] rounded font-mono text-[10px] transition-colors"
+            className="px-2.5 py-1.5 bg-[#101925] border border-[#2A384A] hover:border-[#8ad2ff]/40 text-[#9BAABD] rounded font-mono text-[10px] transition-colors cursor-pointer"
           >
             RESET DEFAULTS
           </button>
@@ -183,98 +277,105 @@ export const EnvironmentView: React.FC<EnvironmentViewProps> = ({
                 </span>
               </div>
 
-              {/* Wind Sliders (8 cols) */}
+              {/* Wind Vector Sliders (8 cols) */}
               <div className="md:col-span-8 flex flex-col gap-2">
-                <div className="flex flex-col gap-1">
-                  <div className="flex items-center justify-between font-mono text-[10px]">
-                    <span className="text-[#9BAABD]">MEAN WIND VELOCITY</span>
-                    <span className="text-[#8ad2ff] font-bold">{windSpeed.toFixed(1)} m/s (~{(windSpeed * 1.94).toFixed(1)} kts)</span>
-                  </div>
-                  <input
-                    type="range"
-                    min="0"
-                    max="25"
-                    step="0.5"
-                    value={windSpeed}
-                    onChange={(e) => setWindSpeed(parseFloat(e.target.value))}
-                    className="accent-[#8ad2ff] bg-[#101925] h-1.5 rounded cursor-pointer"
-                  />
-                  <div className="flex justify-between font-mono text-[8px] text-[#9BAABD]">
-                    <span>0 (CALM)</span>
-                    <span>10 (MODERATE)</span>
-                    <span>20 (GALE FORCE)</span>
-                  </div>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                  {[
+                    { label: 'WIND X (m/s)', value: windX, set: setWindX },
+                    { label: 'WIND Y (m/s)', value: windY, set: setWindY },
+                    { label: 'WIND Z (m/s)', value: windZ, set: setWindZ },
+                  ].map(({ label, value, set }) => (
+                    <div key={label} className="flex flex-col gap-1">
+                      <div className="flex items-center justify-between font-mono text-[9.5px]">
+                        <span className="text-[#9BAABD]">{label}</span>
+                        <span className="text-[#8ad2ff] font-bold">{value.toFixed(1)}</span>
+                      </div>
+                      <input
+                        type="range"
+                        min="-30"
+                        max="30"
+                        step="0.5"
+                        value={value}
+                        onChange={(e) => set(parseFloat(e.target.value))}
+                        className="accent-[#8ad2ff] bg-[#101925] h-1.5 rounded cursor-pointer"
+                      />
+                    </div>
+                  ))}
                 </div>
 
-                <div className="flex flex-col gap-1">
-                  <div className="flex items-center justify-between font-mono text-[10px]">
-                    <span className="text-[#9BAABD]">GUST TURBULENCE (DRYDEN MODEL)</span>
-                    <span className="text-[#F5B84B] font-bold">±{gustTurbulence.toFixed(1)} m/s variance</span>
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-1 font-mono text-[9px] text-[#9BAABD]">
+                  <span>MAGNITUDE: <strong className="text-[#8ad2ff]">{windSpeed.toFixed(1)} m/s</strong> ({(windSpeed * 1.94).toFixed(1)} kts)</span>
+                  <div className="flex items-center gap-2">
+                    <button
+                      onClick={handleToggleNight}
+                      aria-pressed={isNight}
+                      className={`px-2 py-1 rounded border font-mono text-[9.5px] font-bold flex items-center gap-1 cursor-pointer transition-colors ${
+                        isNight
+                          ? 'bg-[#182638] border-[#a855f7] text-[#e9d5ff]'
+                          : 'bg-[#101925] border-[#2A384A] text-[#f59e0b]'
+                      }`}
+                    >
+                      <span className="material-symbols-outlined text-[13px]">
+                        {isNight ? 'dark_mode' : 'light_mode'}
+                      </span>
+                      {isNight ? 'NIGHT' : 'DAY'}
+                    </button>
+                    <button
+                      onClick={handleApplyWeather}
+                      className="px-2.5 py-1 rounded bg-[#101925] border border-[#51dea3]/50 hover:bg-[#51dea3]/10 text-[#51dea3] font-mono text-[9.5px] font-bold cursor-pointer transition-colors"
+                    >
+                      APPLY WEATHER
+                    </button>
                   </div>
-                  <input
-                    type="range"
-                    min="0"
-                    max="10"
-                    step="0.2"
-                    value={gustTurbulence}
-                    onChange={(e) => setGustTurbulence(parseFloat(e.target.value))}
-                    className="accent-[#F5B84B] bg-[#101925] h-1.5 rounded cursor-pointer"
-                  />
                 </div>
-
-                <div className="flex items-center justify-between pt-1 font-mono text-[9px] text-[#9BAABD]">
-                  <span>AIR DENSITY: <strong className="text-[#EAF1F8]">1.225 kg/m³ STD ISA</strong></span>
-                  <label className="flex items-center gap-1.5 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={thermalConvection}
-                      onChange={(e) => setThermalConvection(e.target.checked)}
-                      className="accent-[#51dea3]"
-                    />
-                    <span className="text-[#EAF1F8]">THERMAL CONVECTION (+3.2 m/s Plumes)</span>
-                  </label>
-                </div>
+                {weatherStatusMsg && (
+                  <div className="font-mono text-[9px] text-[#8ad2ff]">{weatherStatusMsg}</div>
+                )}
               </div>
             </div>
           </div>
 
-          {/* Dynamic Weather System Layer (VISUAL ONLY — Three.js) */}
+          {/* Dynamic Weather System Layer */}
           <div className="p-3 bg-[#151F2D] rounded border border-[#2A384A] flex flex-col gap-2.5">
             <div className="flex flex-wrap items-center justify-between gap-2 pb-1 border-b border-[#2A384A]">
               <span className="font-mono text-[11px] font-bold text-[#EAF1F8] flex items-center gap-1.5">
                 <span className="material-symbols-outlined text-[16px] text-[#38bdf8]">cloud_sync</span>
-                Dynamic 3D Weather Overlay
+                Weather &amp; Atmospheric Physics
               </span>
-              <span className="font-mono text-[9px] text-[#F5B84B] bg-[#F5B84B]/10 px-1.5 py-0.5 rounded border border-[#F5B84B]/40 font-bold">
-                VISUAL ONLY — Three.js
+              <span className={`font-mono text-[9px] px-1.5 py-0.5 rounded border font-bold ${
+                isLive
+                  ? 'text-[#51dea3] bg-[#51dea3]/10 border-[#51dea3]/40'
+                  : 'text-[#F5B84B] bg-[#F5B84B]/10 border-[#F5B84B]/40'
+              }`}>
+                {isLive ? 'C++ AUTHORITATIVE' : 'MOCK LOCAL'}
               </span>
             </div>
             <p className="font-mono text-[9.5px] text-[#9BAABD]">
-              Client-side rendering preset only. Does not alter C++ aerodynamic physics, sensor noise, or drone dynamics.
+              Condition, wind vector, and day/night state dispatch <code className="text-[#8ad2ff]">set_weather</code> to the C++ SimEngine in LIVE mode. Surface wetness roughness and rain droplet particles remain <span className="text-[#F5B84B]">VISUAL ONLY — Three.js</span>.
             </p>
 
             {/* Weather Selector Buttons */}
-            <div className="grid grid-cols-3 gap-2" role="group" aria-label="Visual weather preset selector (Three.js visual only)">
+            <div className="grid grid-cols-3 gap-2" role="group" aria-label="Weather condition selector">
               {[
                 {
                   id: 'clear' as const,
                   label: 'CLEAR SKY',
                   icon: 'wb_sunny',
-                  desc: 'Crisp night skyline, dry asphalt, 12km visibility',
+                  desc: 'Nominal drag & visibility, baseline battery draw',
                   color: '#f59e0b',
                 },
                 {
                   id: 'rainy' as const,
                   label: 'RAIN & WET',
                   icon: 'rainy',
-                  desc: 'Downpour streaks, slick puddle PBR reflections, lightning',
+                  desc: 'Increased drag/battery draw; Three.js wet PBR overlay',
                   color: '#38bdf8',
                 },
                 {
                   id: 'foggy' as const,
                   label: 'FOGGY HAZE',
                   icon: 'cloud',
-                  desc: 'Volumetric ground mist, diffuse haze, low visibility',
+                  desc: 'Reduced visibility & sensor range; Three.js mist overlay',
                   color: '#94a3b8',
                 },
               ].map((w) => {
@@ -283,7 +384,7 @@ export const EnvironmentView: React.FC<EnvironmentViewProps> = ({
                   <button
                     key={w.id}
                     onClick={() => handleSelectWeather(w.id)}
-                    aria-label={`${w.label} (visual only Three.js preset)`}
+                    aria-label={`${w.label} weather condition`}
                     aria-pressed={isSelected}
                     className={`p-2.5 rounded border text-left flex flex-col gap-1 transition-all cursor-pointer ${
                       isSelected
@@ -310,15 +411,35 @@ export const EnvironmentView: React.FC<EnvironmentViewProps> = ({
               })}
             </div>
 
-            {/* Dynamic Atmospheric Physics Telemetry Grid */}
+            {/* Authoritative Atmospheric Physics Telemetry Grid */}
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-2 border-t border-white/[0.08] font-mono">
               <div className="flex flex-col">
-                <span className="text-[9px] text-[#64748b]">Optical Visibility</span>
+                <span className="text-[9px] text-[#64748b]">Visibility ({isLive ? 'C++' : 'MOCK'})</span>
                 <span className="text-[12px] font-bold text-[#e2e8f0]">
-                  {currentWeather === 'clear' ? '12.0 km' : currentWeather === 'rainy' ? '1.8 km' : '450 m'}
+                  {authWeather.visibilityMeters.toFixed(0)} m
                 </span>
                 <span className="text-[8px] text-[#38bdf8]">
-                  {currentWeather === 'foggy' ? 'CAT III IFR' : 'VFR UNRESTRICTED'}
+                  {authWeather.isNight ? 'NIGHT LIGHTING' : 'DAYLIGHT'}
+                </span>
+              </div>
+
+              <div className="flex flex-col">
+                <span className="text-[9px] text-[#64748b]">Drag Multiplier</span>
+                <span className="text-[12px] font-bold text-[#e2e8f0]">
+                  {authWeather.dragMultiplier.toFixed(2)}x
+                </span>
+                <span className="text-[8px] text-[#51dea3]">
+                  {isLive ? 'C++ PHYSICS' : 'LOCAL DEFAULT'}
+                </span>
+              </div>
+
+              <div className="flex flex-col">
+                <span className="text-[9px] text-[#64748b]">Battery Multiplier</span>
+                <span className="text-[12px] font-bold text-[#e2e8f0]">
+                  {authWeather.batteryMultiplier.toFixed(2)}x
+                </span>
+                <span className="text-[8px] text-[#f59e0b]">
+                  WIND [{authWeather.wind[0].toFixed(1)}, {authWeather.wind[1].toFixed(1)}, {authWeather.wind[2].toFixed(1)}]
                 </span>
               </div>
 
@@ -327,28 +448,64 @@ export const EnvironmentView: React.FC<EnvironmentViewProps> = ({
                 <span className="text-[12px] font-bold text-[#e2e8f0]">
                   {currentWeather === 'rainy' ? '100% SLICK' : currentWeather === 'foggy' ? '45% DAMP' : '0% DRY'}
                 </span>
-                <span className="text-[8px] text-[#f59e0b]">
-                  {currentWeather === 'rainy' ? 'ROUGHNESS 0.22' : 'ROUGHNESS 0.85'}
-                </span>
+                <span className="text-[8px] text-[#F5B84B]">VISUAL ONLY — Three.js</span>
               </div>
+            </div>
+          </div>
 
-              <div className="flex flex-col">
-                <span className="text-[9px] text-[#64748b]">Precipitation Rate</span>
-                <span className="text-[12px] font-bold text-[#e2e8f0]">
-                  {currentWeather === 'rainy' ? '24.8 mm/h' : currentWeather === 'foggy' ? '0.4 mm/h' : '0.0 mm/h'}
-                </span>
-                <span className="text-[8px] text-[#51dea3]">
-                  {currentWeather === 'rainy' ? 'ACTIVE PARTICLES' : 'NO DROPLETS'}
-                </span>
-              </div>
+          {/* Sensor & Perception Config (Phase 9) */}
+          <div className="p-3 bg-[#151F2D] rounded border border-[#2A384A] flex flex-col gap-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2 pb-1 border-b border-[#2A384A]">
+              <span className="font-mono text-[11px] font-bold text-[#EAF1F8] flex items-center gap-1.5">
+                <span className="material-symbols-outlined text-[16px] text-[#51dea3]">sensors</span>
+                Sensor &amp; Perception Config (Phase 9)
+              </span>
+              <span className={`font-mono text-[9px] px-1.5 py-0.5 rounded border font-bold ${
+                isLive
+                  ? 'text-[#51dea3] bg-[#51dea3]/10 border-[#51dea3]/40'
+                  : 'text-[#F5B84B] bg-[#F5B84B]/10 border-[#F5B84B]/40'
+              }`}>
+                {isLive ? 'C++ AUTHORITATIVE' : 'MOCK LOCAL'}
+              </span>
+            </div>
 
-              <div className="flex flex-col">
-                <span className="text-[9px] text-[#64748b]">Relative Humidity</span>
-                <span className="text-[12px] font-bold text-[#e2e8f0]">
-                  {currentWeather === 'rainy' ? '98 %' : currentWeather === 'foggy' ? '95 %' : '42 %'}
-                </span>
-                <span className="text-[8px] text-[#a855f7]">DEW POINT 14°C</span>
-              </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-2.5 font-mono text-[9.5px]">
+              {[
+                { label: 'GPS Noise (m)', value: gpsNoise, auth: authSensors.gpsNoise, min: 0, max: 50, step: 0.5, set: setGpsNoise },
+                { label: 'IMU Noise', value: imuNoise, auth: authSensors.imuNoise, min: 0, max: 10, step: 0.1, set: setImuNoise },
+                { label: 'Compass Noise (rad)', value: compassNoise, auth: authSensors.compassNoise, min: 0, max: 1.5, step: 0.05, set: setCompassNoise },
+                { label: 'Barometer Noise (m)', value: barometerNoise, auth: authSensors.barometerNoise, min: 0, max: 20, step: 0.5, set: setBarometerNoise },
+                { label: 'LiDAR Range (m)', value: lidarRange, auth: authSensors.lidarRange, min: 5, max: 500, step: 5, set: setLidarRange },
+                { label: 'Camera Range (m)', value: cameraRange, auth: authSensors.cameraRange, min: 5, max: 500, step: 5, set: setCameraRange },
+              ].map((s) => (
+                <div key={s.label} className="p-2 bg-[#101925] rounded border border-[#2A384A] flex flex-col gap-1">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[#9BAABD]">{s.label}</span>
+                    <span className="text-[#8ad2ff] font-bold">{s.value}</span>
+                  </div>
+                  <input
+                    type="range"
+                    min={s.min}
+                    max={s.max}
+                    step={s.step}
+                    value={s.value}
+                    onChange={(e) => s.set(parseFloat(e.target.value))}
+                    className="accent-[#51dea3] bg-[#0e141c] h-1.5 rounded cursor-pointer"
+                  />
+                  <span className="text-[8px] text-[#64748b]">Active: {s.auth}</span>
+                </div>
+              ))}
+            </div>
+
+            <div className="flex items-center justify-between gap-2 pt-1">
+              <span className="font-mono text-[9px] text-[#8ad2ff]">{sensorStatusMsg || ''}</span>
+              <button
+                onClick={handleApplySensors}
+                className="px-3 py-1.5 rounded bg-[#101925] border border-[#51dea3]/50 hover:bg-[#51dea3]/10 text-[#51dea3] font-mono text-[10px] font-bold flex items-center gap-1.5 cursor-pointer transition-colors"
+              >
+                <span className="material-symbols-outlined text-[13px]">tune</span>
+                Apply Sensors
+              </button>
             </div>
           </div>
 

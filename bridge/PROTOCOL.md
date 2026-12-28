@@ -29,6 +29,22 @@ Published periodically by `hive_server` (~20 Hz target) with authoritative C++ s
     "blackout": false
   },
   "replay": { "recording": true, "frameCount": 120, "latestTick": 1200 },
+  "weather": {
+    "condition": "clear",
+    "wind": [0.0, 0.0, 0.0],
+    "visibilityMeters": 1000.0,
+    "dragMultiplier": 1.0,
+    "batteryMultiplier": 1.0,
+    "isNight": false
+  },
+  "sensorConfig": {
+    "gpsNoise": 1.5,
+    "imuNoise": 0.2,
+    "compassNoise": 0.05,
+    "barometerNoise": 0.5,
+    "lidarRange": 100.0,
+    "cameraRange": 200.0
+  },
   "drones": [
     {
       "id": 1,
@@ -119,6 +135,8 @@ Published periodically by `hive_server` (~20 Hz target) with authoritative C++ s
 | `select_scenario` | `{ scenarioId: "GRID-07" \| "IND-TF3" \| "VAL-B9" \| "MAR-16" \| "BENCH-01" }` | Rebuild C++ `Environment` bounds & obstacles |
 | `set_formation` | `{ formation: "HEXAGONAL_LATTICE" \| "LINEAR_PERIMETER" \| "CONCENTRIC_VORTEX" \| "COLUMN_TACTICAL", spacing?: number 4..40 }` | Update agent formation waypoints |
 | `set_speed` | `{ multiplier: number 0.25..5.0 }` | Scale simulation timestep multiplier |
+| `set_weather` | `{ condition: "clear" \| "rainy" \| "foggy", windX?: number -30..30, windY?: number -30..30, windZ?: number -30..30, isNight?: boolean }` | Apply weather preset (preserving `isNight` if omitted) and optional wind overrides |
+| `set_sensor_config` | `{ gpsNoise?: 0..50, imuNoise?: 0..10, compassNoise?: 0..1.5, barometerNoise?: 0..20, lidarRange?: 5..500, cameraRange?: 5..500 }` | Partially update active sensor noise and range settings (`INVALID_PAYLOAD` on invalid types or out-of-range values) |
 | `kill_leader` | `{}` | Kill current leader agent |
 | `kill_drone` | `{ droneId?: uint32 }` | Kill specified drone or last alive drone |
 | `fail_motor` | `{ droneId?: uint32 }` | Trigger motor failure |

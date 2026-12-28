@@ -45,12 +45,22 @@ public:
     // Deterministic RNG seeding for existing and future agents
     void setDeterministicSeed(uint64_t seed);
 
+    // Sensor config applied to existing and future agents
+    void setSensorConfig(const SensorConfig& config);
+    const SensorConfig& getSensorConfig() const;
+
+    // Weather delegation to Environment
+    void setWeatherState(const WeatherState& state);
+    void setWeatherCondition(WeatherCondition cond, bool isNight = false);
+    const WeatherState& getWeatherState() const;
+
     // Optional peer MessageBus attached to existing and future agents (null restores direct peers)
     void setPeerBus(std::shared_ptr<MessageBus> bus);
 
 private:
     Environment m_environment;
     CoverageGrid m_coverageGrid;
+    SensorConfig m_sensorConfig;
     std::shared_ptr<Metrics> m_metrics;
     std::shared_ptr<MessageBus> m_peerBus;
     std::vector<std::unique_ptr<DroneAgent>> m_agents;

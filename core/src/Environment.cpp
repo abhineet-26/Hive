@@ -48,4 +48,97 @@ Vec3 Environment::obstacleRepulsion(const Vec3& position) const {
     return Vec3{0.0, 0.0, 0.0};
 }
 
+void Environment::setWeatherState(const WeatherState& state) {
+    m_weather = state;
+    m_weather.visibilityMeters = std::max(10.0, m_weather.visibilityMeters);
+    m_weather.dragMultiplier = std::max(0.5, m_weather.dragMultiplier);
+    m_weather.batteryMultiplier = std::max(0.5, m_weather.batteryMultiplier);
+}
+
+const WeatherState& Environment::getWeatherState() const {
+    return m_weather;
+}
+
+void Environment::setWeatherCondition(WeatherCondition cond, bool isNight) {
+    WeatherState state;
+    state.condition = cond;
+    state.isNight = isNight;
+
+    switch (cond) {
+        case WeatherCondition::CLEAR:
+            state.wind = Vec3{0.0, 0.0, 0.0};
+            state.visibilityMeters = 1000.0;
+            state.dragMultiplier = 1.0;
+            state.batteryMultiplier = 1.0;
+            break;
+        case WeatherCondition::RAINY:
+            state.wind = Vec3{3.0, -1.0, 0.0};
+            state.visibilityMeters = 180.0;
+            state.dragMultiplier = 1.25;
+            state.batteryMultiplier = 1.2;
+            break;
+        case WeatherCondition::FOGGY:
+            state.wind = Vec3{1.0, 0.0, 0.0};
+            state.visibilityMeters = 65.0;
+            state.dragMultiplier = 1.05;
+            state.batteryMultiplier = 1.0;
+            break;
+    }
+
+    m_weather = state;
+}
+
+void Environment::addMissionZone(const MissionZone& zone) {
+    m_missionZones.push_back(zone);
+}
+
+const std::vector<MissionZone>& Environment::getMissionZones() const {
+    return m_missionZones;
+}
+
+void Environment::clearMissionZones() {
+    m_missionZones.clear();
+}
+
+bool Environment::isInsideNoFlyZone(const Vec3& point) const {
+    for (const auto& zone : m_missionZones) {
+        if (!zone.isNoFly || zone.radius <= 0.0) {
+            continue;
+        }
+        Vec3 diff = point - zone.center;
+        if (diff.length() <= zone.radius) {
+            return true;
+        }
+    }
+    return false;
+}
+
+Vec3 Environment::noFlyZoneRepulsion(const Vec3& position) const {
+    constexpr double kBufferMeters = 10.0;
+    constexpr double kBoundaryStrength = 12.0;
+
+    Vec3 total{0.0, 0.0, 0.0};
+    for (const auto& zone : m_missionZones) {
+        if (!zone.isNoFly || zone.radius <= 0.0) {
+            continue;
+        }
+        Vec3 diff = position - zone.center;
+        double dist = diff.length();
+        double influenceRadius = zone.radius + kBufferMeters;
+        if (dist >= influenceRadius) {
+            continue;
+        }
+
+        Vec3 dir = (dist > 1e-6) ? diff.scale(1.0 / dist) : Vec3{1.0, 0.0, 0.0};
+        double strength = 0.0;
+        if (dist <= zone.radius) {
+            strength = kBoundaryStrength + kBoundaryStrength * (zone.radius - dist) / std::max(zone.radius, 1.0);
+        } else {
+            strength = kBoundaryStrength * (influenceRadius - dist) / kBufferMeters;
+        }
+        total = total + dir * strength;
+    }
+    return total;
+}
+
 } // namespace hive

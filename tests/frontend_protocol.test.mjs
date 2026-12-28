@@ -175,3 +175,89 @@ test('isValidCommandResult rejects non-objects, bad versions, bad types, and mis
     );
   }
 });
+
+test('isValidBridgeSnapshot accepts valid optional weather and sensorConfig fields', () => {
+  const snapshot = makeValidSnapshot({
+    weather: {
+      condition: 'rainy',
+      wind: [3.5, -1.2, 0.0],
+      visibilityMeters: 420,
+      dragMultiplier: 1.35,
+      batteryMultiplier: 1.2,
+      isNight: true,
+    },
+    sensorConfig: {
+      gpsNoise: 2.5,
+      imuNoise: 0.4,
+      compassNoise: 0.1,
+      barometerNoise: 0.8,
+      lidarRange: 120,
+      cameraRange: 250,
+    },
+    networkFault: {
+      latencyMs: 80,
+      packetLossPercent: 12,
+      duplicateRatePercent: 5,
+      blackout: false,
+    },
+  });
+  assert.equal(isValidBridgeSnapshot(snapshot), true);
+});
+
+test('isValidBridgeSnapshot rejects malformed optional weather fields', () => {
+  const validWeather = {
+    condition: 'clear',
+    wind: [0, 0, 0],
+    visibilityMeters: 1000,
+    dragMultiplier: 1.0,
+    batteryMultiplier: 1.0,
+    isNight: false,
+  };
+  const badWeathers = [
+    null,
+    'rainy',
+    { ...validWeather, condition: 'snowy' },
+    { ...validWeather, wind: [0, 0] },
+    { ...validWeather, wind: [0, '1', 0] },
+    { ...validWeather, wind: [0, Number.NaN, 0] },
+    { ...validWeather, visibilityMeters: '1000' },
+    { ...validWeather, dragMultiplier: Number.POSITIVE_INFINITY },
+    { ...validWeather, batteryMultiplier: null },
+    { ...validWeather, isNight: 'true' },
+  ];
+  for (const weather of badWeathers) {
+    assert.equal(
+      isValidBridgeSnapshot(makeValidSnapshot({ weather })),
+      false,
+      `Expected rejection for weather ${JSON.stringify(weather)}`
+    );
+  }
+});
+
+test('isValidBridgeSnapshot rejects malformed optional sensorConfig fields', () => {
+  const validSensorConfig = {
+    gpsNoise: 1.5,
+    imuNoise: 0.2,
+    compassNoise: 0.05,
+    barometerNoise: 0.5,
+    lidarRange: 100,
+    cameraRange: 200,
+  };
+  const badConfigs = [
+    null,
+    [],
+    { ...validSensorConfig, gpsNoise: '1.5' },
+    { ...validSensorConfig, imuNoise: Number.NaN },
+    { ...validSensorConfig, compassNoise: undefined },
+    { ...validSensorConfig, barometerNoise: null },
+    { ...validSensorConfig, lidarRange: Number.POSITIVE_INFINITY },
+    { ...validSensorConfig, cameraRange: '200' },
+  ];
+  for (const sensorConfig of badConfigs) {
+    assert.equal(
+      isValidBridgeSnapshot(makeValidSnapshot({ sensorConfig })),
+      false,
+      `Expected rejection for sensorConfig ${JSON.stringify(sensorConfig)}`
+    );
+  }
+});

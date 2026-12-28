@@ -124,6 +124,7 @@ export const ALLOWED_FORMATIONS = [
   'CONCENTRIC_VORTEX',
   'COLUMN_TACTICAL'
 ] as const;
+export const ALLOWED_WEATHER_CONDITIONS = ['clear', 'rainy', 'foggy'] as const;
 
 export const ALLOWED_TOOLS = new Set<string>([
   'explain_status',
@@ -135,6 +136,8 @@ export const ALLOWED_TOOLS = new Set<string>([
   'select_scenario',
   'set_formation',
   'set_speed',
+  'set_weather',
+  'set_sensor_config',
   'kill_leader',
   'kill_drone',
   'fail_motor',
@@ -172,11 +175,13 @@ Allow-listed tools & payload schemas:
 - select_scenario: { scenarioId: "GRID-07" | "IND-TF3" | "VAL-B9" | "MAR-16" | "BENCH-01" }
 - set_formation: { formation: "HEXAGONAL_LATTICE" | "LINEAR_PERIMETER" | "CONCENTRIC_VORTEX" | "COLUMN_TACTICAL", spacing?: number 4..40 }
 - set_speed: { multiplier: number 0.25..5.0 }
+- set_weather: { condition: "clear" | "rainy" | "foggy", windX?: number -30..30, windY?: number -30..30, windZ?: number -30..30, isNight?: boolean }
+- set_sensor_config: { gpsNoise?: number 0..50, imuNoise?: number 0..10, compassNoise?: number 0..1.5, barometerNoise?: number 0..20, lidarRange?: number 5..500, cameraRange?: number 5..500 }
 - kill_leader: {}
 - kill_drone: { droneId?: uint32 }
 - fail_motor / fail_gps / fail_sensors: { droneId?: uint32 }
 - degrade_battery: { droneId?: uint32, multiplier: number 0.1..50.0 }
-- inject_network_fault: { packetLossPercent: number 0..100, latencyMs: number 0..1000 }
+- inject_network_fault: { packetLossPercent?: number 0..100, latencyMs?: number 0..1000, duplicateRatePercent?: number 0..100, blackout?: boolean }
 - clear_faults: {}
 - replay_start / replay_stop: {}
 
@@ -246,6 +251,34 @@ export function validateProposalPayload(raw: unknown): { ok: true; proposal: Llm
   } else if (tool === 'set_speed') {
     const check = validateBoundedNumber(params.multiplier, 0.25, 5.0, false, 'parameters.multiplier');
     if (!check.ok) return { ok: false, code: 'OUT_OF_RANGE', message: check.message };
+  } else if (tool === 'set_weather') {
+    if (typeof params.condition !== 'string' || !ALLOWED_WEATHER_CONDITIONS.includes(params.condition as any)) {
+      return { ok: false, code: 'OUT_OF_RANGE', message: `Invalid condition (allowed: ${ALLOWED_WEATHER_CONDITIONS.join(', ')})` };
+    }
+    for (const axis of ['windX', 'windY', 'windZ'] as const) {
+      if (params[axis] !== undefined) {
+        const check = validateBoundedNumber(params[axis], -30, 30, false, `parameters.${axis}`);
+        if (!check.ok) return { ok: false, code: 'OUT_OF_RANGE', message: check.message };
+      }
+    }
+    if (params.isNight !== undefined && typeof params.isNight !== 'boolean') {
+      return { ok: false, code: 'OUT_OF_RANGE', message: 'parameters.isNight must be a boolean' };
+    }
+  } else if (tool === 'set_sensor_config') {
+    const sensorBounds: Array<[string, number, number]> = [
+      ['gpsNoise', 0, 50],
+      ['imuNoise', 0, 10],
+      ['compassNoise', 0, 1.5],
+      ['barometerNoise', 0, 20],
+      ['lidarRange', 5, 500],
+      ['cameraRange', 5, 500]
+    ];
+    for (const [field, min, max] of sensorBounds) {
+      if (params[field] !== undefined) {
+        const check = validateBoundedNumber(params[field], min, max, false, `parameters.${field}`);
+        if (!check.ok) return { ok: false, code: 'OUT_OF_RANGE', message: check.message };
+      }
+    }
   } else if (tool === 'degrade_battery') {
     const check = validateBoundedNumber(params.multiplier, 0.1, 50.0, false, 'parameters.multiplier');
     if (!check.ok) return { ok: false, code: 'OUT_OF_RANGE', message: check.message };
@@ -257,6 +290,13 @@ export function validateProposalPayload(raw: unknown): { ok: true; proposal: Llm
     if (params.latencyMs !== undefined) {
       const check = validateBoundedNumber(params.latencyMs, 0, 1000, false, 'parameters.latencyMs');
       if (!check.ok) return { ok: false, code: 'OUT_OF_RANGE', message: check.message };
+    }
+    if (params.duplicateRatePercent !== undefined) {
+      const check = validateBoundedNumber(params.duplicateRatePercent, 0, 100, false, 'parameters.duplicateRatePercent');
+      if (!check.ok) return { ok: false, code: 'OUT_OF_RANGE', message: check.message };
+    }
+    if (params.blackout !== undefined && typeof params.blackout !== 'boolean') {
+      return { ok: false, code: 'OUT_OF_RANGE', message: 'parameters.blackout must be a boolean' };
     }
   }
 
@@ -275,9 +315,13 @@ export function validateProposalPayload(raw: unknown): { ok: true; proposal: Llm
   const auditChecks = Array.isArray(obj.auditChecks)
     ? obj.auditChecks.filter((x): x is string => typeof x === 'string')
     : ['Schema validated against C++ bridge v1 allow-list'];
-  const requiresOperatorConfirmation = CONFIRMATION_REQUIRED_TOOLS.has(tool)
-    ? true
-    : Boolean(obj.requiresOperatorConfirmation);
+  const highImpactNetworkFault =
+    tool === 'inject_network_fault' &&
+    (params.blackout === true || (typeof params.packetLossPercent === 'number' && params.packetLossPercent >= 50));
+  const requiresOperatorConfirmation =
+    CONFIRMATION_REQUIRED_TOOLS.has(tool) || highImpactNetworkFault
+      ? true
+      : Boolean(obj.requiresOperatorConfirmation);
 
   return {
     ok: true,
@@ -366,19 +410,76 @@ export function deterministicFallbackProposal(prompt: string, context: LlmTeleme
     };
   }
 
-  if (lower.includes('packet loss') || lower.includes('latency') || lower.includes('jitter')) {
-    const lossMatch = lower.match(/(\d+(?:\.\d+)?)\s*%/);
+  if (lower.includes('packet loss') || lower.includes('latency') || lower.includes('jitter') || lower.includes('blackout') || lower.includes('duplicate')) {
+    const lossMatch = lower.match(/(\d+(?:\.\d+)?)\s*%\s*(?:packet\s*)?loss/) || (lower.includes('loss') ? lower.match(/(\d+(?:\.\d+)?)\s*%/) : null);
+    const dupMatch = lower.match(/duplicate\w*\s*(?:rate)?\s*(\d+(?:\.\d+)?)\s*%?/) || lower.match(/(\d+(?:\.\d+)?)\s*%\s*duplicate/);
     const latMatch = lower.match(/(\d+(?:\.\d+)?)\s*ms/);
-    const packetLossPercent = lossMatch ? Math.min(100, Math.max(0, Number(lossMatch[1]))) : 5.0;
+    const blackout = lower.includes('blackout');
+    const packetLossPercent = lossMatch ? Math.min(100, Math.max(0, Number(lossMatch[1]))) : (blackout ? 100 : 5.0);
     const latencyMs = latMatch ? Math.min(1000, Math.max(0, Number(latMatch[1]))) : 120;
+    const duplicateRatePercent = dupMatch ? Math.min(100, Math.max(0, Number(dupMatch[1]))) : 0;
+    const parameters: Record<string, unknown> = { packetLossPercent, latencyMs };
+    if (dupMatch) parameters.duplicateRatePercent = duplicateRatePercent;
+    if (blackout) parameters.blackout = true;
     return {
       tool: 'inject_network_fault',
       command: 'inject_network_fault',
-      parameters: { packetLossPercent, latencyMs },
+      parameters,
       confidence: 0.92,
-      summary: `Apply network fault profile: +${latencyMs}ms latency and ${packetLossPercent}% packet loss.`,
-      auditChecks: ['Bounded to 0..100% loss and 0..1000ms latency', 'High-impact fault: requires operator confirmation'],
+      summary: blackout
+        ? `Activate network blackout (+${latencyMs}ms latency, ${packetLossPercent}% loss).`
+        : `Apply network fault profile: +${latencyMs}ms latency, ${packetLossPercent}% packet loss${dupMatch ? `, ${duplicateRatePercent}% duplicates` : ''}.`,
+      auditChecks: ['Bounded to 0..100% loss/duplicates and 0..1000ms latency', 'High-impact fault: requires operator confirmation'],
       requiresOperatorConfirmation: true,
+      readOnly: false
+    };
+  }
+
+  if (lower.includes('weather') || lower.includes('rain') || lower.includes('fog') || lower.includes('clear sky') || lower.includes('night') || lower.includes('daytime') || lower.includes('wind')) {
+    let condition: 'clear' | 'rainy' | 'foggy' = 'clear';
+    if (lower.includes('rain')) condition = 'rainy';
+    else if (lower.includes('fog')) condition = 'foggy';
+    const parameters: Record<string, unknown> = { condition };
+    const windMatch = lower.match(/wind\s*(?:x\s*)?(-?\d+(?:\.\d+)?)/);
+    if (windMatch) {
+      parameters.windX = Math.max(-30, Math.min(30, Number(windMatch[1])));
+    }
+    if (lower.includes('night')) parameters.isNight = true;
+    else if (lower.includes('daytime') || lower.includes('day mode')) parameters.isNight = false;
+    return {
+      tool: 'set_weather',
+      command: 'set_weather',
+      parameters,
+      confidence: 0.93,
+      summary: `Set atmospheric weather to ${condition}${parameters.isNight !== undefined ? (parameters.isNight ? ' (night)' : ' (day)') : ''}${parameters.windX !== undefined ? ` with windX=${parameters.windX} m/s` : ''}.`,
+      auditChecks: ['Condition and wind bounds validated against C++ bridge v1 schema'],
+      requiresOperatorConfirmation: false,
+      readOnly: false
+    };
+  }
+
+  if (lower.includes('sensor') || lower.includes('gps noise') || lower.includes('imu noise') || lower.includes('compass noise') || lower.includes('barometer') || lower.includes('lidar') || lower.includes('camera range')) {
+    const parameters: Record<string, unknown> = {};
+    const gpsMatch = lower.match(/gps(?:\s+noise)?\s*[:=]?\s*(\d+(?:\.\d+)?)/);
+    const imuMatch = lower.match(/imu(?:\s+noise)?\s*[:=]?\s*(\d+(?:\.\d+)?)/);
+    const compassMatch = lower.match(/compass(?:\s+noise)?\s*[:=]?\s*(\d+(?:\.\d+)?)/);
+    const baroMatch = lower.match(/barometer(?:\s+noise)?\s*[:=]?\s*(\d+(?:\.\d+)?)/);
+    const lidarMatch = lower.match(/lidar(?:\s+range)?\s*[:=]?\s*(\d+(?:\.\d+)?)/);
+    const camMatch = lower.match(/camera(?:\s+range)?\s*[:=]?\s*(\d+(?:\.\d+)?)/);
+    if (gpsMatch) parameters.gpsNoise = Math.max(0, Math.min(50, Number(gpsMatch[1])));
+    if (imuMatch) parameters.imuNoise = Math.max(0, Math.min(10, Number(imuMatch[1])));
+    if (compassMatch) parameters.compassNoise = Math.max(0, Math.min(1.5, Number(compassMatch[1])));
+    if (baroMatch) parameters.barometerNoise = Math.max(0, Math.min(20, Number(baroMatch[1])));
+    if (lidarMatch) parameters.lidarRange = Math.max(5, Math.min(500, Number(lidarMatch[1])));
+    if (camMatch) parameters.cameraRange = Math.max(5, Math.min(500, Number(camMatch[1])));
+    return {
+      tool: 'set_sensor_config',
+      command: 'set_sensor_config',
+      parameters,
+      confidence: 0.91,
+      summary: `Update sensor & perception configuration (${Object.keys(parameters).length} parameter(s)).`,
+      auditChecks: ['Sensor noise and range values clamped to C++ bridge v1 bounds'],
+      requiresOperatorConfirmation: false,
       readOnly: false
     };
   }

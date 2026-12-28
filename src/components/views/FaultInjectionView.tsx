@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { InjectedFault } from '../../types/simulation';
+import { InjectedFault, SwarmMetrics } from '../../types/simulation';
 import { BridgeDataMode } from '../../types/protocol';
 import { simulationEngine } from '../../simulation/engine';
 import { hiveBridgeClient } from '../../transport/hiveBridgeClient';
@@ -7,34 +7,87 @@ import { hiveBridgeClient } from '../../transport/hiveBridgeClient';
 interface FaultInjectionViewProps {
   activeFaults: InjectedFault[];
   dataMode?: BridgeDataMode;
+  metrics?: SwarmMetrics;
   onRefresh: () => void;
 }
 
 export const FaultInjectionView: React.FC<FaultInjectionViewProps> = ({
   activeFaults,
   dataMode = 'MOCK',
+  metrics,
   onRefresh
 }) => {
   const [latencyVal, setLatencyVal] = useState(120);
   const [packetLossVal, setPacketLossVal] = useState(4.8);
+  const [duplicateRateVal, setDuplicateRateVal] = useState(0);
   const [gpsNoiseVal, setGpsNoiseVal] = useState(1.2);
   const [yawDriftVal, setYawDriftVal] = useState(0);
   const [targetDroneId, setTargetDroneId] = useState(17);
   const [leaderConfirmModal, setLeaderConfirmModal] = useState(false);
+  const [blackoutConfirmModal, setBlackoutConfirmModal] = useState(false);
   const [lastResultMsg, setLastResultMsg] = useState<string | null>(null);
+
+  const isBlackoutActive = Boolean(simulationEngine.networkFault.blackout);
+  const leaderChanges = metrics?.leaderReelections ?? 0;
+  const collisionCount = metrics?.collisionCount ?? 0;
+  const packetLossRate = metrics?.packetLossRate ?? simulationEngine.networkFault.packetLossPercent;
+  const recoveryTimeMs = simulationEngine.recoveryTimeMs;
+  const coverageRatio = metrics?.coverageRatio ?? 0;
+  const avgBattery = metrics?.avgBattery ?? 0;
 
   const handleApplyNetworkFault = async () => {
     if (dataMode === 'LIVE') {
       const res = await hiveBridgeClient.sendCommand('inject_network_fault', {
         latencyMs: latencyVal,
-        packetLossPercent: packetLossVal
+        packetLossPercent: packetLossVal,
+        duplicateRatePercent: duplicateRateVal,
+        blackout: isBlackoutActive
       });
       setLastResultMsg(res.status === 'accepted' ? `ACCEPTED (${res.requestId}): inject_network_fault` : `REJECTED: ${res.error?.message || res.error?.code}`);
       onRefresh();
       return;
     }
+    simulationEngine.networkFault = {
+      latencyMs: latencyVal,
+      packetLossPercent: packetLossVal,
+      duplicateRatePercent: duplicateRateVal,
+      blackout: isBlackoutActive
+    };
     simulationEngine.injectNetworkLatency(latencyVal, packetLossVal);
-    setLastResultMsg('[MOCK] Applied network fault locally.');
+    setLastResultMsg(`[MOCK] Applied network fault (+${latencyVal}ms, ${packetLossVal}% loss, ${duplicateRateVal}% dup).`);
+    onRefresh();
+  };
+
+  const handleSetBlackout = async (enable: boolean) => {
+    setBlackoutConfirmModal(false);
+    if (dataMode === 'LIVE') {
+      const res = await hiveBridgeClient.sendCommand('inject_network_fault', {
+        latencyMs: latencyVal,
+        packetLossPercent: enable ? 100 : packetLossVal,
+        duplicateRatePercent: duplicateRateVal,
+        blackout: enable
+      });
+      setLastResultMsg(
+        res.status === 'accepted'
+          ? `ACCEPTED (${res.requestId}): blackout=${enable}`
+          : `REJECTED: ${res.error?.message || res.error?.code}`
+      );
+      onRefresh();
+      return;
+    }
+    simulationEngine.networkFault = {
+      latencyMs: latencyVal,
+      packetLossPercent: enable ? 100 : packetLossVal,
+      duplicateRatePercent: duplicateRateVal,
+      blackout: enable
+    };
+    simulationEngine.addEvent(
+      enable ? 'CRIT' : 'INFO',
+      'MESH-UDP',
+      'FLEET-ALL',
+      enable ? '[MOCK] Network blackout enabled.' : '[MOCK] Network blackout cleared.'
+    );
+    setLastResultMsg(enable ? '[MOCK] Network blackout ENABLED.' : '[MOCK] Network blackout DISABLED.');
     onRefresh();
   };
 
@@ -156,7 +209,7 @@ export const FaultInjectionView: React.FC<FaultInjectionViewProps> = ({
               <input
                 type="range"
                 min="0"
-                max="25"
+                max="100"
                 step="0.5"
                 value={packetLossVal}
                 onChange={(e) => setPacketLossVal(parseFloat(e.target.value))}
@@ -179,15 +232,46 @@ export const FaultInjectionView: React.FC<FaultInjectionViewProps> = ({
                 className="accent-[#F5B84B] bg-[#101925] h-1.5 rounded cursor-pointer"
               />
             </div>
+
+            <div className="flex flex-col gap-1">
+              <div className="flex justify-between font-mono text-[10px]">
+                <span className="text-[#9BAABD]">DUPLICATE PACKET RATE</span>
+                <span className="text-[#a855f7] font-bold">{duplicateRateVal}%</span>
+              </div>
+              <input
+                type="range"
+                min="0"
+                max="100"
+                step="1"
+                value={duplicateRateVal}
+                onChange={(e) => setDuplicateRateVal(parseInt(e.target.value))}
+                className="accent-[#a855f7] bg-[#101925] h-1.5 rounded cursor-pointer"
+              />
+            </div>
           </div>
 
-          <button
-            onClick={handleApplyNetworkFault}
-            className="w-full py-1.5 rounded bg-[#101925] border border-[#8ad2ff]/50 hover:bg-[#8ad2ff]/10 text-[#8ad2ff] font-mono text-[10px] font-bold flex items-center justify-center gap-1 transition-colors"
-          >
-            <span className="material-symbols-outlined text-[13px]">check_circle</span>
-            Apply Network Fault
-          </button>
+          <div className="flex flex-col gap-1.5">
+            <button
+              onClick={handleApplyNetworkFault}
+              className="w-full py-1.5 rounded bg-[#101925] border border-[#8ad2ff]/50 hover:bg-[#8ad2ff]/10 text-[#8ad2ff] font-mono text-[10px] font-bold flex items-center justify-center gap-1 transition-colors cursor-pointer"
+            >
+              <span className="material-symbols-outlined text-[13px]">check_circle</span>
+              Apply Network Fault
+            </button>
+            <button
+              onClick={() => (isBlackoutActive ? void handleSetBlackout(false) : setBlackoutConfirmModal(true))}
+              className={`w-full py-1.5 rounded border font-mono text-[10px] font-bold flex items-center justify-center gap-1 transition-colors cursor-pointer ${
+                isBlackoutActive
+                  ? 'bg-[#F06B72] border-[#F06B72] text-[#690005]'
+                  : 'bg-[#101925] border-[#F06B72]/50 hover:bg-[#F06B72]/10 text-[#F06B72]'
+              }`}
+            >
+              <span className="material-symbols-outlined text-[13px]">
+                {isBlackoutActive ? 'wifi' : 'signal_wifi_off'}
+              </span>
+              {isBlackoutActive ? 'DISABLE BLACKOUT' : 'ACTIVATE BLACKOUT'}
+            </button>
+          </div>
         </div>
 
         {/* Quadrant 2: Leader Resilience (High-Impact Raft Failover) */}
@@ -394,65 +478,95 @@ export const FaultInjectionView: React.FC<FaultInjectionViewProps> = ({
           </div>
         </div>
 
-        {/* Live Recovery Telemetry (5 cols) */}
+        {/* Fault Impact & Recovery Metrics (5 cols) */}
         <div className="lg:col-span-5 bg-[#151F2D] rounded border border-[#2A384A] p-3 flex flex-col justify-between gap-2">
-          <div className="flex items-center justify-between pb-1 border-b border-[#2A384A]">
+          <div className="flex flex-wrap items-center justify-between gap-1 pb-1 border-b border-[#2A384A]">
             <span className="font-mono text-[11px] font-bold text-[#EAF1F8] flex items-center gap-1.5">
               <span className="material-symbols-outlined text-[16px] text-[#51dea3]">query_stats</span>
-              Live Recovery Telemetry
+              Fault Impact &amp; Recovery Metrics
             </span>
             <span className={`font-mono text-[9px] font-bold ${dataMode === 'LIVE' ? 'text-[#51dea3]' : 'text-[#f59e0b]'}`}>
               {dataMode === 'LIVE' ? 'LIVE C++ BRIDGE' : 'MOCK MODE'}
             </span>
-            {lastResultMsg && (
-              <span className="ml-2 font-mono text-[9px] text-[#8ad2ff]">{lastResultMsg}</span>
-            )}
           </div>
 
-          <div className="flex flex-col gap-1 font-mono text-[9px]">
-            <div className="flex justify-between">
-              <span className="text-[#9BAABD]">FORMATION DEVIATION VS TIME</span>
-              <span className="text-[#F5B84B] font-bold">+1.82m peak</span>
+          {lastResultMsg && (
+            <div className="font-mono text-[9px] text-[#8ad2ff] bg-[#101925] px-2 py-1 rounded border border-[#2A384A]">
+              {lastResultMsg}
             </div>
+          )}
 
-            {/* SVG Waveform Curve */}
-            <div className="w-full h-16 bg-[#101925] rounded border border-[#2A384A] relative flex items-end px-2 pb-1">
-              <svg className="w-full h-full overflow-visible" preserveAspectRatio="none" viewBox="0 0 300 60">
-                <path
-                  d="M 0 50 Q 80 50 110 12 T 160 48 T 240 50 L 300 50"
-                  fill="none"
-                  stroke="#45b9f4"
-                  strokeWidth="2"
-                />
-                <circle cx="110" cy="12" r="3" fill="#F5B84B" />
-              </svg>
-              <div className="absolute bottom-1 left-2 text-[8px] text-[#9BAABD]">T -30s Fault Injected</div>
-              <div className="absolute bottom-1 right-2 text-[8px] text-[#51dea3]">Now (Stabilized)</div>
+          <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 font-mono">
+            <div className="p-2 bg-[#101925] rounded border border-[#2A384A]">
+              <div className="text-[8.5px] text-[#9BAABD]">LEADER CHANGES</div>
+              <div className="text-[16px] font-bold text-[#F5B84B]">{leaderChanges}</div>
+            </div>
+            <div className="p-2 bg-[#101925] rounded border border-[#2A384A]">
+              <div className="text-[8.5px] text-[#9BAABD]">COLLISIONS</div>
+              <div className={`text-[16px] font-bold ${collisionCount > 0 ? 'text-[#F06B72]' : 'text-[#51dea3]'}`}>
+                {collisionCount}
+              </div>
+            </div>
+            <div className="p-2 bg-[#101925] rounded border border-[#2A384A]">
+              <div className="text-[8.5px] text-[#9BAABD]">PACKET LOSS</div>
+              <div className="text-[16px] font-bold text-[#8ad2ff]">{packetLossRate.toFixed(1)}%</div>
+            </div>
+            <div className="p-2 bg-[#101925] rounded border border-[#2A384A]">
+              <div className="text-[8.5px] text-[#9BAABD]">RECOVERY TIME</div>
+              <div className="text-[16px] font-bold text-[#EAF1F8]">{recoveryTimeMs.toFixed(1)} ms</div>
+            </div>
+            <div className="p-2 bg-[#101925] rounded border border-[#2A384A]">
+              <div className="text-[8.5px] text-[#9BAABD]">COVERAGE RATIO</div>
+              <div className="text-[16px] font-bold text-[#51dea3]">{coverageRatio.toFixed(1)}%</div>
+            </div>
+            <div className="p-2 bg-[#101925] rounded border border-[#2A384A]">
+              <div className="text-[8.5px] text-[#9BAABD]">AVG BATTERY</div>
+              <div className="text-[16px] font-bold text-[#EAF1F8]">{avgBattery.toFixed(1)}%</div>
             </div>
           </div>
 
-          {/* Packet Loss vs Message Rate Bar Chart */}
-          <div className="flex flex-col gap-1 font-mono text-[9px]">
-            <div className="flex justify-between">
-              <span className="text-[#9BAABD]">PACKET LOSS VS MESSAGE RATE</span>
-              <span className="text-[#51dea3]">0.0% loss | 4.8 kpps</span>
-            </div>
-            <div className="h-10 flex items-end gap-1 bg-[#101925] p-1.5 rounded border border-[#2A384A]">
-              {[35, 45, 50, 60, 48, 55, 30, 20, 65, 70, 75, 80].map((h, i) => (
-                <div
-                  key={i}
-                  className="flex-1 rounded-t bg-[#51dea3]"
-                  style={{ height: `${h}%` }}
-                ></div>
-              ))}
-            </div>
-            <div className="flex justify-between text-[8px] text-[#9BAABD]">
-              <span>Gossip Buffer 12%</span>
-              <span className="text-[#51dea3]">Zero Collisions</span>
-            </div>
+          <div className="flex items-center justify-between font-mono text-[9px] text-[#9BAABD] pt-1 border-t border-[#2A384A]">
+            <span>
+              DUP RATE: <strong className="text-[#a855f7]">{(simulationEngine.networkFault.duplicateRatePercent ?? 0).toFixed(0)}%</strong>
+            </span>
+            <span>
+              BLACKOUT: <strong className={isBlackoutActive ? 'text-[#F06B72]' : 'text-[#51dea3]'}>{isBlackoutActive ? 'ACTIVE' : 'OFF'}</strong>
+            </span>
+            <span>
+              LATENCY: <strong className="text-[#F5B84B]">{simulationEngine.networkFault.latencyMs}ms</strong>
+            </span>
           </div>
         </div>
       </div>
+
+      {/* Confirmation Modal for Network Blackout */}
+      {blackoutConfirmModal && (
+        <div className="fixed inset-0 z-50 bg-[#0e141c]/80 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-[#151F2D] border border-[#F06B72] rounded-lg p-5 max-w-md w-full shadow-2xl flex flex-col gap-3">
+            <div className="flex items-center gap-2 text-[#F06B72]">
+              <span className="material-symbols-outlined text-[24px]">signal_wifi_off</span>
+              <h3 className="font-sans font-bold text-[16px]">CONFIRM NETWORK BLACKOUT</h3>
+            </div>
+            <p className="font-sans text-[12px] text-[#EAF1F8] leading-relaxed">
+              You are about to activate a total mesh network blackout (100% packet drop across all nodes). Confirm only if you intend to test disconnected swarm autonomy.
+            </p>
+            <div className="flex items-center justify-end gap-2 pt-2">
+              <button
+                onClick={() => setBlackoutConfirmModal(false)}
+                className="px-3 py-1.5 rounded bg-[#101925] border border-[#2A384A] text-[#9BAABD] hover:text-[#EAF1F8] font-mono text-[11px] cursor-pointer"
+              >
+                CANCEL
+              </button>
+              <button
+                onClick={() => void handleSetBlackout(true)}
+                className="px-4 py-1.5 rounded bg-[#F06B72] text-[#690005] hover:brightness-110 font-mono text-[11px] font-bold cursor-pointer"
+              >
+                ACTIVATE BLACKOUT
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Confirmation Modal for Leader Failure */}
       {leaderConfirmModal && (

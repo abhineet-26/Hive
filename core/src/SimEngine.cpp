@@ -46,6 +46,7 @@ void SimEngine::addAgent(std::unique_ptr<DroneAgent> agent) {
     if (m_deterministicSeed.has_value()) {
         agent->setSeed(*m_deterministicSeed + agent->getState().id);
     }
+    agent->setSensorConfig(m_sensorConfig);
     if (m_peerBus) {
         agent->setMessageBus(m_peerBus.get());
     }
@@ -226,6 +227,35 @@ void SimEngine::setDeterministicSeed(uint64_t seed) {
     for (auto& agent : m_agents) {
         agent->setSeed(seed + agent->getState().id);
     }
+}
+
+void SimEngine::setSensorConfig(const SensorConfig& config) {
+    m_sensorConfig = config;
+    m_sensorConfig.gpsNoise = std::max(0.0, m_sensorConfig.gpsNoise);
+    m_sensorConfig.imuNoise = std::max(0.0, m_sensorConfig.imuNoise);
+    m_sensorConfig.compassNoise = std::max(0.0, m_sensorConfig.compassNoise);
+    m_sensorConfig.barometerNoise = std::max(0.0, m_sensorConfig.barometerNoise);
+    m_sensorConfig.lidarRange = std::max(1.0, m_sensorConfig.lidarRange);
+    m_sensorConfig.cameraRange = std::max(1.0, m_sensorConfig.cameraRange);
+    for (auto& agent : m_agents) {
+        agent->setSensorConfig(m_sensorConfig);
+    }
+}
+
+const SensorConfig& SimEngine::getSensorConfig() const {
+    return m_sensorConfig;
+}
+
+void SimEngine::setWeatherState(const WeatherState& state) {
+    m_environment.setWeatherState(state);
+}
+
+void SimEngine::setWeatherCondition(WeatherCondition cond, bool isNight) {
+    m_environment.setWeatherCondition(cond, isNight);
+}
+
+const WeatherState& SimEngine::getWeatherState() const {
+    return m_environment.getWeatherState();
 }
 
 void SimEngine::setPeerBus(std::shared_ptr<MessageBus> bus) {

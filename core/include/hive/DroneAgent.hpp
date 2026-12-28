@@ -27,6 +27,10 @@ public:
     // Deterministic RNG seeding for sensor noise
     void setSeed(uint64_t seed) { m_sensors.setSeed(seed); }
 
+    // Sensor noise & range configuration
+    void setSensorConfig(const SensorConfig& config) { m_sensors.setConfig(config); }
+    const SensorConfig& getSensorConfig() const { return m_sensors.getConfig(); }
+
     const DroneState& getState() const { return m_state; }
 
     // Add metrics reference

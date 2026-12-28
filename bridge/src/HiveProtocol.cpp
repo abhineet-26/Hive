@@ -30,6 +30,8 @@ const std::unordered_set<std::string>& allowedCommands() {
         "select_scenario",
         "set_formation",
         "set_speed",
+        "set_weather",
+        "set_sensor_config",
         "inject_network_fault",
         "clear_faults",
         "replay_start",
@@ -52,6 +54,39 @@ const std::unordered_set<std::string>& allowedFormations() {
         "HEXAGONAL_LATTICE", "LINEAR_PERIMETER", "CONCENTRIC_VORTEX", "COLUMN_TACTICAL"
     };
     return kFormations;
+}
+
+const std::unordered_set<std::string>& allowedWeatherConditions() {
+    static const std::unordered_set<std::string> kConditions = {
+        "clear", "rainy", "foggy"
+    };
+    return kConditions;
+}
+
+bool validateOptionalBoundedDouble(const json& payload, const char* key,
+                                   double minVal, double maxVal,
+                                   const char* rangeErrCode,
+                                   std::string& errCode, std::string& errMsg) {
+    if (!payload.contains(key)) {
+        return true;
+    }
+    if (!payload[key].is_number()) {
+        errCode = "INVALID_PAYLOAD";
+        errMsg = std::string("payload.") + key + " must be numeric";
+        return false;
+    }
+    double val = payload[key].get<double>();
+    if (!std::isfinite(val) || val < minVal || val > maxVal) {
+        errCode = rangeErrCode;
+        errMsg = std::string("payload.") + key + " must be a finite number between " +
+                 std::to_string(minVal) + " and " + std::to_string(maxVal);
+        return false;
+    }
+    return true;
+}
+
+bool isFiniteDouble(const json& value) {
+    return value.is_number() && std::isfinite(value.get<double>());
 }
 
 bool validateOptionalDroneId(const json& payload, std::string& errCode, std::string& errMsg) {
@@ -189,6 +224,43 @@ bool validateCommandPayload(const std::string& cmd, const json& payload,
         if (!std::isfinite(mult) || mult < 0.25 || mult > 5.0) {
             errCode = "OUT_OF_RANGE";
             errMsg = "payload.multiplier must be between 0.25 and 5.0";
+            return false;
+        }
+        return true;
+    }
+
+    if (cmd == "set_weather") {
+        if (!payload.contains("condition") || !payload["condition"].is_string()) {
+            errCode = "INVALID_PAYLOAD";
+            errMsg = "set_weather requires string payload.condition";
+            return false;
+        }
+        const std::string cond = payload["condition"].get<std::string>();
+        if (allowedWeatherConditions().find(cond) == allowedWeatherConditions().end()) {
+            errCode = "OUT_OF_RANGE";
+            errMsg = "unknown weather condition (allowed: clear, rainy, foggy)";
+            return false;
+        }
+        if (!validateOptionalBoundedDouble(payload, "windX", MIN_WIND_SPEED, MAX_WIND_SPEED, "OUT_OF_RANGE", errCode, errMsg) ||
+            !validateOptionalBoundedDouble(payload, "windY", MIN_WIND_SPEED, MAX_WIND_SPEED, "OUT_OF_RANGE", errCode, errMsg) ||
+            !validateOptionalBoundedDouble(payload, "windZ", MIN_WIND_SPEED, MAX_WIND_SPEED, "OUT_OF_RANGE", errCode, errMsg)) {
+            return false;
+        }
+        if (payload.contains("isNight") && !payload["isNight"].is_boolean()) {
+            errCode = "INVALID_PAYLOAD";
+            errMsg = "payload.isNight must be a boolean";
+            return false;
+        }
+        return true;
+    }
+
+    if (cmd == "set_sensor_config") {
+        if (!validateOptionalBoundedDouble(payload, "gpsNoise", MIN_GPS_NOISE, MAX_GPS_NOISE, "INVALID_PAYLOAD", errCode, errMsg) ||
+            !validateOptionalBoundedDouble(payload, "imuNoise", MIN_IMU_NOISE, MAX_IMU_NOISE, "INVALID_PAYLOAD", errCode, errMsg) ||
+            !validateOptionalBoundedDouble(payload, "compassNoise", MIN_COMPASS_NOISE, MAX_COMPASS_NOISE, "INVALID_PAYLOAD", errCode, errMsg) ||
+            !validateOptionalBoundedDouble(payload, "barometerNoise", MIN_BAROMETER_NOISE, MAX_BAROMETER_NOISE, "INVALID_PAYLOAD", errCode, errMsg) ||
+            !validateOptionalBoundedDouble(payload, "lidarRange", MIN_SENSOR_RANGE, MAX_SENSOR_RANGE, "INVALID_PAYLOAD", errCode, errMsg) ||
+            !validateOptionalBoundedDouble(payload, "cameraRange", MIN_SENSOR_RANGE, MAX_SENSOR_RANGE, "INVALID_PAYLOAD", errCode, errMsg)) {
             return false;
         }
         return true;
@@ -383,6 +455,22 @@ std::string serializeSnapshot(const BridgeSnapshot& snapshot) {
         { "frameCount", snapshot.replay.frameCount },
         { "latestTick", snapshot.replay.latestTick }
     };
+    root["weather"] = {
+        { "condition", snapshot.weather.condition },
+        { "wind", { snapshot.weather.wind[0], snapshot.weather.wind[1], snapshot.weather.wind[2] } },
+        { "visibilityMeters", snapshot.weather.visibilityMeters },
+        { "dragMultiplier", snapshot.weather.dragMultiplier },
+        { "batteryMultiplier", snapshot.weather.batteryMultiplier },
+        { "isNight", snapshot.weather.isNight }
+    };
+    root["sensorConfig"] = {
+        { "gpsNoise", snapshot.sensorConfig.gpsNoise },
+        { "imuNoise", snapshot.sensorConfig.imuNoise },
+        { "compassNoise", snapshot.sensorConfig.compassNoise },
+        { "barometerNoise", snapshot.sensorConfig.barometerNoise },
+        { "lidarRange", snapshot.sensorConfig.lidarRange },
+        { "cameraRange", snapshot.sensorConfig.cameraRange }
+    };
 
     json dronesArr = json::array();
     for (const auto& state : snapshot.drones) {
@@ -519,6 +607,43 @@ bool isValidSnapshotJson(const std::string& rawJson, std::string* errorOut) {
     if (!doc.contains("metrics") || !doc["metrics"].is_object()) return fail("missing metrics object");
     if (!doc.contains("events") || !doc["events"].is_array()) return fail("missing events array");
     if (!doc.contains("faults") || !doc["faults"].is_array()) return fail("missing faults array");
+
+    if (doc.contains("weather")) {
+        const auto& w = doc["weather"];
+        if (!w.is_object()) return fail("weather must be an object");
+        if (!w.contains("condition") || !w["condition"].is_string() ||
+            allowedWeatherConditions().find(w["condition"].get<std::string>()) == allowedWeatherConditions().end()) {
+            return fail("weather.condition must be one of clear, rainy, foggy");
+        }
+        if (!w.contains("wind") || !w["wind"].is_array() || w["wind"].size() != 3 ||
+            !isFiniteDouble(w["wind"][0]) || !isFiniteDouble(w["wind"][1]) || !isFiniteDouble(w["wind"][2])) {
+            return fail("weather.wind must be an array of 3 finite numbers");
+        }
+        if (!w.contains("visibilityMeters") || !isFiniteDouble(w["visibilityMeters"]) || w["visibilityMeters"].get<double>() < 0.0 ||
+            !w.contains("dragMultiplier") || !isFiniteDouble(w["dragMultiplier"]) || w["dragMultiplier"].get<double>() < 0.0 ||
+            !w.contains("batteryMultiplier") || !isFiniteDouble(w["batteryMultiplier"]) || w["batteryMultiplier"].get<double>() < 0.0 ||
+            !w.contains("isNight") || !w["isNight"].is_boolean()) {
+            return fail("weather missing or invalid numeric/boolean fields");
+        }
+    }
+
+    if (doc.contains("sensorConfig")) {
+        const auto& s = doc["sensorConfig"];
+        if (!s.is_object()) return fail("sensorConfig must be an object");
+        auto checkRange = [&](const char* key, double minVal, double maxVal) {
+            if (!s.contains(key) || !isFiniteDouble(s[key])) return false;
+            double v = s[key].get<double>();
+            return v >= minVal && v <= maxVal;
+        };
+        if (!checkRange("gpsNoise", MIN_GPS_NOISE, MAX_GPS_NOISE) ||
+            !checkRange("imuNoise", MIN_IMU_NOISE, MAX_IMU_NOISE) ||
+            !checkRange("compassNoise", MIN_COMPASS_NOISE, MAX_COMPASS_NOISE) ||
+            !checkRange("barometerNoise", MIN_BAROMETER_NOISE, MAX_BAROMETER_NOISE) ||
+            !checkRange("lidarRange", MIN_SENSOR_RANGE, MAX_SENSOR_RANGE) ||
+            !checkRange("cameraRange", MIN_SENSOR_RANGE, MAX_SENSOR_RANGE)) {
+            return fail("sensorConfig missing or out-of-range fields");
+        }
+    }
 
     for (const auto& d : doc["drones"]) {
         if (!d.contains("id") || !d.contains("role") || !d.contains("leaderId") ||

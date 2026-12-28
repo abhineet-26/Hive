@@ -12,7 +12,10 @@ import {
   BridgeConnectionStatus,
   BridgeDataMode,
   BridgeDroneState,
-  BridgeSnapshot
+  BridgeNetworkFault,
+  BridgeSensorConfig,
+  BridgeSnapshot,
+  BridgeWeatherState
 } from '../types/protocol';
 import { generateScenarioObstacles, SCENARIO_CATALOG } from './scenarios';
 
@@ -40,10 +43,29 @@ export class HiveSimulationEngine {
     frameCount: 0,
     latestTick: 0
   };
-  public networkFault: { latencyMs: number; packetLossPercent: number } = {
+  public networkFault: BridgeNetworkFault = {
     latencyMs: 0,
-    packetLossPercent: 0
+    packetLossPercent: 0,
+    duplicateRatePercent: 0,
+    blackout: false
   };
+  public weatherState: BridgeWeatherState = {
+    condition: 'clear',
+    wind: [0, 0, 0],
+    visibilityMeters: 1000,
+    dragMultiplier: 1.0,
+    batteryMultiplier: 1.0,
+    isNight: false
+  };
+  public sensorConfig: BridgeSensorConfig = {
+    gpsNoise: 1.5,
+    imuNoise: 0.2,
+    compassNoise: 0.05,
+    barometerNoise: 0.5,
+    lidarRange: 100,
+    cameraRange: 200
+  };
+  public recoveryTimeMs: number = 0;
   private liveMetrics: SwarmMetrics | null = null;
   private lastRecordedLiveTick = -1;
   public drones: DroneState[] = [];
@@ -739,6 +761,7 @@ export class HiveSimulationEngine {
       // Fall back honestly to MOCK mode if disconnected from C++ bridge
       this.dataMode = 'MOCK';
       this.liveMetrics = null;
+      this.recoveryTimeMs = 0;
     }
     this.notify();
   }
@@ -757,7 +780,21 @@ export class HiveSimulationEngine {
       this.timeDilation = snapshot.speedMultiplier;
     }
     if (snapshot.networkFault) {
-      this.networkFault = { ...snapshot.networkFault };
+      this.networkFault = {
+        latencyMs: snapshot.networkFault.latencyMs,
+        packetLossPercent: snapshot.networkFault.packetLossPercent,
+        duplicateRatePercent: snapshot.networkFault.duplicateRatePercent ?? 0,
+        blackout: snapshot.networkFault.blackout ?? false
+      };
+    }
+    if (snapshot.weather) {
+      this.weatherState = {
+        ...snapshot.weather,
+        wind: [snapshot.weather.wind[0], snapshot.weather.wind[1], snapshot.weather.wind[2]]
+      };
+    }
+    if (snapshot.sensorConfig) {
+      this.sensorConfig = { ...snapshot.sensorConfig };
     }
     if (snapshot.replay) {
       this.replayStatus = { ...snapshot.replay };
@@ -957,6 +994,7 @@ export class HiveSimulationEngine {
     const avgVel = avgVelSum / Math.max(1, nextCount);
     const avgAlt = avgAltSum / Math.max(1, nextCount);
     const m = snapshot.metrics;
+    this.recoveryTimeMs = m.averageRecoveryTimeMs;
     this.liveMetrics = {
       activeCount,
       totalCount: nextCount,

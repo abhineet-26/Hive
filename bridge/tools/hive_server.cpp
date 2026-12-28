@@ -41,6 +41,15 @@ std::string utcNowIso() {
     return oss.str();
 }
 
+const char* weatherConditionToString(WeatherCondition cond) {
+    switch (cond) {
+        case WeatherCondition::CLEAR: return "clear";
+        case WeatherCondition::RAINY: return "rainy";
+        case WeatherCondition::FOGGY: return "foggy";
+    }
+    return "clear";
+}
+
 Environment buildEnvironmentForScenario(const std::string& scenarioId) {
     WorldBounds bounds;
     if (scenarioId == "IND-TF3") {
@@ -208,6 +217,22 @@ BridgeSnapshot buildSnapshot(const SimEngine& engine, const ServerState& state) 
             snap.replay.latestTick = state.recorder->getFrames().back().tick;
         }
     }
+    const WeatherState ws = engine.getWeatherState();
+    snap.weather.condition = weatherConditionToString(ws.condition);
+    snap.weather.wind = { ws.wind.x, ws.wind.y, ws.wind.z };
+    snap.weather.visibilityMeters = ws.visibilityMeters;
+    snap.weather.dragMultiplier = ws.dragMultiplier;
+    snap.weather.batteryMultiplier = ws.batteryMultiplier;
+    snap.weather.isNight = ws.isNight;
+
+    const SensorConfig sc = engine.getSensorConfig();
+    snap.sensorConfig.gpsNoise = sc.gpsNoise;
+    snap.sensorConfig.imuNoise = sc.imuNoise;
+    snap.sensorConfig.compassNoise = sc.compassNoise;
+    snap.sensorConfig.barometerNoise = sc.barometerNoise;
+    snap.sensorConfig.lidarRange = sc.lidarRange;
+    snap.sensorConfig.cameraRange = sc.cameraRange;
+
     snap.metrics = engine.getMetrics();
     snap.events = state.events;
     snap.faults = state.faults;
@@ -263,11 +288,69 @@ CommandResult processCommand(std::shared_ptr<SimEngine>& engine, Environment& en
     }
 
     if (cmd.command == "select_scenario") {
+        const WeatherState prevWeather = engine->getWeatherState();
         state.scenarioId = payload["scenarioId"].get<std::string>();
         env = buildEnvironmentForScenario(state.scenarioId);
         engine->setEnvironment(env);
+        engine->setWeatherState(prevWeather);
         applyFormationWaypoints(*engine, state);
         state.pushEvent("INFO", "SIM-CORE", "HOST-DAEMON", "Scenario switched to " + state.scenarioId + " (" + std::to_string(env.getObstacles().size()) + " obstacle hulls).");
+        sendImmediateSnapshot = true;
+        return CommandResult::accept(cmd.requestId, cmd.command);
+    }
+
+    if (cmd.command == "set_weather") {
+        const std::string condStr = payload["condition"].get<std::string>();
+        WeatherCondition cond = WeatherCondition::CLEAR;
+        if (condStr == "rainy") {
+            cond = WeatherCondition::RAINY;
+        } else if (condStr == "foggy") {
+            cond = WeatherCondition::FOGGY;
+        }
+        const bool isNight = payload.contains("isNight")
+            ? payload["isNight"].get<bool>()
+            : engine->getWeatherState().isNight;
+
+        engine->setWeatherCondition(cond, isNight);
+
+        if (payload.contains("windX") || payload.contains("windY") || payload.contains("windZ")) {
+            WeatherState ws = engine->getWeatherState();
+            if (payload.contains("windX")) ws.wind.x = payload["windX"].get<double>();
+            if (payload.contains("windY")) ws.wind.y = payload["windY"].get<double>();
+            if (payload.contains("windZ")) ws.wind.z = payload["windZ"].get<double>();
+            engine->setWeatherState(ws);
+        }
+
+        const WeatherState applied = engine->getWeatherState();
+        std::ostringstream desc;
+        desc << "Weather set to " << condStr
+             << (applied.isNight ? " (night)" : " (day)")
+             << ", wind=[" << applied.wind.x << ", " << applied.wind.y << ", " << applied.wind.z << "]"
+             << ", visibility=" << applied.visibilityMeters << "m";
+        state.pushEvent("INFO", "SIM-CORE", "HOST-DAEMON", desc.str());
+        sendImmediateSnapshot = true;
+        return CommandResult::accept(cmd.requestId, cmd.command);
+    }
+
+    if (cmd.command == "set_sensor_config") {
+        SensorConfig cfg = engine->getSensorConfig();
+        if (payload.contains("gpsNoise")) cfg.gpsNoise = payload["gpsNoise"].get<double>();
+        if (payload.contains("imuNoise")) cfg.imuNoise = payload["imuNoise"].get<double>();
+        if (payload.contains("compassNoise")) cfg.compassNoise = payload["compassNoise"].get<double>();
+        if (payload.contains("barometerNoise")) cfg.barometerNoise = payload["barometerNoise"].get<double>();
+        if (payload.contains("lidarRange")) cfg.lidarRange = payload["lidarRange"].get<double>();
+        if (payload.contains("cameraRange")) cfg.cameraRange = payload["cameraRange"].get<double>();
+        engine->setSensorConfig(cfg);
+
+        const SensorConfig applied = engine->getSensorConfig();
+        std::ostringstream desc;
+        desc << "Sensor config updated: gps=" << applied.gpsNoise
+             << ", imu=" << applied.imuNoise
+             << ", compass=" << applied.compassNoise
+             << ", baro=" << applied.barometerNoise
+             << ", lidar=" << applied.lidarRange << "m"
+             << ", camera=" << applied.cameraRange << "m";
+        state.pushEvent("INFO", "SIM-CORE", "HOST-DAEMON", desc.str());
         sendImmediateSnapshot = true;
         return CommandResult::accept(cmd.requestId, cmd.command);
     }

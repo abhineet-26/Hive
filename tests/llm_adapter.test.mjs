@@ -264,3 +264,135 @@ test('audit log never stores API keys or raw sensitive credentials and returns d
   const freshParamEntry = freshEntries.find((entry) => entry.requestId === 'sec-param');
   assert.equal(freshParamEntry.parameters.count, 4);
 });
+
+test('accepts valid fake-provider set_weather proposal and rejects out-of-range weather fields', async () => {
+  const provider = {
+    name: 'weather-llm',
+    async generate() {
+      return JSON.stringify({
+        tool: 'set_weather',
+        parameters: { condition: 'rainy', windX: 12.5, windY: -3.0, windZ: 1.5, isNight: true },
+        confidence: 0.94,
+        summary: 'Set rainy night weather with crosswind',
+        requiresOperatorConfirmation: false
+      });
+    }
+  };
+  const res = await planMissionWithAdapter('rainy night with wind', {}, { provider, requestId: 'wx-ok' });
+  assert.equal(res.success, true);
+  assert.equal(res.proposal.command, 'set_weather');
+  assert.deepEqual(res.proposal.parameters, {
+    condition: 'rainy',
+    windX: 12.5,
+    windY: -3.0,
+    windZ: 1.5,
+    isNight: true
+  });
+
+  assert.equal(validateProposalPayload({ tool: 'set_weather', parameters: { condition: 'tornado' } }).ok, false);
+  assert.equal(validateProposalPayload({ tool: 'set_weather', parameters: { condition: 'clear', windX: 31 } }).ok, false);
+  assert.equal(validateProposalPayload({ tool: 'set_weather', parameters: { condition: 'clear', windY: -35 } }).ok, false);
+  assert.equal(validateProposalPayload({ tool: 'set_weather', parameters: { condition: 'foggy', windZ: Number.NaN } }).ok, false);
+  assert.equal(validateProposalPayload({ tool: 'set_weather', parameters: { condition: 'clear', isNight: 'yes' } }).ok, false);
+});
+
+test('accepts valid fake-provider set_sensor_config proposal and rejects out-of-range sensor fields', async () => {
+  const provider = {
+    name: 'sensor-llm',
+    async generate() {
+      return JSON.stringify({
+        tool: 'set_sensor_config',
+        parameters: {
+          gpsNoise: 3.5,
+          imuNoise: 0.6,
+          compassNoise: 0.25,
+          barometerNoise: 1.5,
+          lidarRange: 150,
+          cameraRange: 300
+        },
+        confidence: 0.92,
+        summary: 'Configure sensor noise and ranges'
+      });
+    }
+  };
+  const res = await planMissionWithAdapter('set sensor config', {}, { provider, requestId: 'sns-ok' });
+  assert.equal(res.success, true);
+  assert.equal(res.proposal.command, 'set_sensor_config');
+  assert.equal(res.proposal.parameters.lidarRange, 150);
+
+  const badCases = [
+    { gpsNoise: 51 },
+    { gpsNoise: -1 },
+    { imuNoise: 11 },
+    { compassNoise: 1.6 },
+    { barometerNoise: 21 },
+    { lidarRange: 4 },
+    { cameraRange: 501 },
+    { lidarRange: '100' }
+  ];
+  for (const parameters of badCases) {
+    const check = validateProposalPayload({ tool: 'set_sensor_config', parameters });
+    assert.equal(check.ok, false, `Expected rejection for ${JSON.stringify(parameters)}`);
+    assert.equal(check.code, 'OUT_OF_RANGE');
+  }
+});
+
+test('inject_network_fault validates duplicateRatePercent & blackout and forces confirmation on high impact', async () => {
+  const provider = {
+    name: 'net-llm',
+    async generate() {
+      return JSON.stringify({
+        tool: 'inject_network_fault',
+        parameters: { latencyMs: 250, packetLossPercent: 60, duplicateRatePercent: 25, blackout: true },
+        confidence: 0.9,
+        summary: 'Activate network blackout',
+        requiresOperatorConfirmation: false
+      });
+    }
+  };
+  const res = await planMissionWithAdapter('trigger blackout', {}, { provider, requestId: 'net-blackout' });
+  assert.equal(res.success, true);
+  assert.equal(res.proposal.command, 'inject_network_fault');
+  assert.equal(res.proposal.parameters.duplicateRatePercent, 25);
+  assert.equal(res.proposal.parameters.blackout, true);
+  assert.equal(res.proposal.requiresOperatorConfirmation, true);
+
+  const highLoss = validateProposalPayload({
+    tool: 'inject_network_fault',
+    parameters: { packetLossPercent: 50, latencyMs: 0 },
+    requiresOperatorConfirmation: false
+  });
+  assert.equal(highLoss.ok, true);
+  assert.equal(highLoss.proposal.requiresOperatorConfirmation, true);
+
+  assert.equal(
+    validateProposalPayload({ tool: 'inject_network_fault', parameters: { duplicateRatePercent: 101 } }).ok,
+    false
+  );
+  assert.equal(
+    validateProposalPayload({ tool: 'inject_network_fault', parameters: { blackout: 'true' } }).ok,
+    false
+  );
+});
+
+test('deterministic fallback handles weather, sensor config, and blackout intents', async () => {
+  const wx = await planMissionWithAdapter('set foggy weather night wind 8', {});
+  assert.equal(wx.success, true);
+  assert.equal(wx.proposal.command, 'set_weather');
+  assert.equal(wx.proposal.parameters.condition, 'foggy');
+  assert.equal(wx.proposal.parameters.isNight, true);
+  assert.equal(wx.proposal.parameters.windX, 8);
+
+  const sns = await planMissionWithAdapter('set gps noise 4.5 lidar range 180', {});
+  assert.equal(sns.success, true);
+  assert.equal(sns.proposal.command, 'set_sensor_config');
+  assert.equal(sns.proposal.parameters.gpsNoise, 4.5);
+  assert.equal(sns.proposal.parameters.lidarRange, 180);
+
+  const blk = await planMissionWithAdapter('trigger network blackout with 15% duplicate', {});
+  assert.equal(blk.success, true);
+  assert.equal(blk.proposal.command, 'inject_network_fault');
+  assert.equal(blk.proposal.parameters.blackout, true);
+  assert.equal(blk.proposal.parameters.duplicateRatePercent, 15);
+  assert.equal(blk.proposal.requiresOperatorConfirmation, true);
+});

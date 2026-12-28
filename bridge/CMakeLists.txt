@@ -13,3 +13,6 @@ target_link_libraries(hive_bridge PUBLIC hive_core Threads::Threads)
 
 add_executable(hive_server tools/hive_server.cpp)
 target_link_libraries(hive_server PRIVATE hive_bridge hive_core)
+
+add_executable(hive_bench tools/hive_bench.cpp)
+target_link_libraries(hive_bench PRIVATE hive_bridge hive_core)

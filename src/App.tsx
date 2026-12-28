@@ -99,10 +99,12 @@ export default function App() {
           snapshot.scenarioId && SCENARIO_CATALOG[snapshot.scenarioId as ScenarioId]
             ? (snapshot.scenarioId as ScenarioId)
             : prev.activeScenarioId;
+        const nextWeather = snapshot.weather?.condition ?? prev.weather;
         if (
           prev.isRunning === nextRunning &&
           prev.targetDroneCount === nextCount &&
-          prev.activeScenarioId === nextScenarioId
+          prev.activeScenarioId === nextScenarioId &&
+          prev.weather === nextWeather
         ) {
           return prev;
         }
@@ -110,7 +112,8 @@ export default function App() {
           ...prev,
           isRunning: nextRunning,
           targetDroneCount: nextCount,
-          activeScenarioId: nextScenarioId
+          activeScenarioId: nextScenarioId,
+          weather: nextWeather
         };
       });
     });
@@ -261,6 +264,21 @@ export default function App() {
           simulationEngine.initScenario(updates.activeScenarioId);
         }
       }
+      if (updates.weather !== undefined) {
+        const nextWeather = updates.weather;
+        if (isLive) {
+          void hiveBridgeClient.sendCommand('set_weather', { condition: nextWeather }).then((res) => {
+            showToast(res.status === 'accepted'
+              ? `C++ weather set to ${nextWeather.toUpperCase()}.`
+              : `Rejected: ${res.error?.message || res.error?.code}`);
+          });
+        } else {
+          simulationEngine.weatherState = {
+            ...simulationEngine.weatherState,
+            condition: nextWeather
+          };
+        }
+      }
       return next;
     });
   }, [showToast]);
@@ -360,6 +378,35 @@ export default function App() {
         simulationEngine.timeDilation = m;
         setControls((prev) => ({ ...prev, timeDilation: m }));
         showToast(`[MOCK] Speed set to ${m}x.`);
+      } else if (cmdName === 'set_weather') {
+        const cond = proposal.parameters.condition as SimulationControlState['weather'];
+        if (cond === 'clear' || cond === 'rainy' || cond === 'foggy') {
+          simulationEngine.weatherState = {
+            ...simulationEngine.weatherState,
+            condition: cond,
+            wind: [
+              Number(proposal.parameters.windX ?? simulationEngine.weatherState.wind[0]),
+              Number(proposal.parameters.windY ?? simulationEngine.weatherState.wind[1]),
+              Number(proposal.parameters.windZ ?? simulationEngine.weatherState.wind[2])
+            ],
+            isNight: typeof proposal.parameters.isNight === 'boolean'
+              ? proposal.parameters.isNight
+              : simulationEngine.weatherState.isNight
+          };
+          setControls((prev) => ({ ...prev, weather: cond }));
+          showToast(`[MOCK] Weather set to ${cond.toUpperCase()}.`);
+        }
+      } else if (cmdName === 'set_sensor_config') {
+        simulationEngine.sensorConfig = {
+          ...simulationEngine.sensorConfig,
+          ...(typeof proposal.parameters.gpsNoise === 'number' ? { gpsNoise: proposal.parameters.gpsNoise } : {}),
+          ...(typeof proposal.parameters.imuNoise === 'number' ? { imuNoise: proposal.parameters.imuNoise } : {}),
+          ...(typeof proposal.parameters.compassNoise === 'number' ? { compassNoise: proposal.parameters.compassNoise } : {}),
+          ...(typeof proposal.parameters.barometerNoise === 'number' ? { barometerNoise: proposal.parameters.barometerNoise } : {}),
+          ...(typeof proposal.parameters.lidarRange === 'number' ? { lidarRange: proposal.parameters.lidarRange } : {}),
+          ...(typeof proposal.parameters.cameraRange === 'number' ? { cameraRange: proposal.parameters.cameraRange } : {})
+        };
+        showToast('[MOCK] Sensor configuration updated.');
       } else {
         showToast(`[MOCK] Applied ${cmdName}.`);
       }
@@ -560,6 +607,7 @@ export default function App() {
             <EnvironmentView
               activeScenarioId={controls.activeScenarioId}
               controls={controls}
+              dataMode={dataMode}
               onUpdateControls={handleUpdateControls}
               onSelectScenario={(id: ScenarioId) => {
                 simulationEngine.initScenario(id);
@@ -574,6 +622,7 @@ export default function App() {
             <FaultInjectionView
               activeFaults={activeFaults}
               dataMode={dataMode}
+              metrics={metrics}
               onRefresh={() => {
                 setActiveFaults([...simulationEngine.activeFaults]);
                 setEvents([...simulationEngine.events]);

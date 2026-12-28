@@ -21,7 +21,8 @@ void DroneAgent::tick(double dt, const std::vector<DroneState>& peers, const Env
     m_currentTime += dt;
     
     // Battery drain (approximate)
-    m_state.battery -= 0.1 * m_state.batteryDegradeRate * dt;
+    const WeatherState& weather = env.getWeatherState();
+    m_state.battery -= 0.1 * m_state.batteryDegradeRate * weather.batteryMultiplier * dt;
     if (m_state.battery <= 0.0) {
         m_state.battery = 0.0;
         m_state.isAlive = false;
@@ -137,6 +138,15 @@ void DroneAgent::tick(double dt, const std::vector<DroneState>& peers, const Env
         
         // Scale normalized steering by max acceleration
         desiredAcceleration = steering * Motion::MAX_ACCELERATION;
+
+        // Weather wind & extra drag damping (no-op for default CLEAR weather)
+        desiredAcceleration = desiredAcceleration + weather.wind;
+        if (weather.dragMultiplier != 1.0) {
+            desiredAcceleration = desiredAcceleration - (m_state.velocity * ((weather.dragMultiplier - 1.0) * 0.5));
+        }
+
+        // Smooth radial repulsion from no-fly mission zones
+        desiredAcceleration = desiredAcceleration + env.noFlyZoneRepulsion(perceivedSelf.position);
     }
 
     // 4. Integrate

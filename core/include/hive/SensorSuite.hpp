@@ -8,6 +8,15 @@
 
 namespace hive {
 
+struct SensorConfig {
+    double gpsNoise = 1.5;
+    double imuNoise = 0.2;
+    double compassNoise = 0.05;
+    double barometerNoise = 0.5;
+    double lidarRange = 100.0;
+    double cameraRange = 200.0;
+};
+
 struct PerceivedEnvironment {
     std::vector<DroneState> peers;
     std::vector<Obstacle> obstacles;
@@ -18,6 +27,9 @@ public:
     SensorSuite();
 
     void setSeed(uint64_t seed);
+
+    void setConfig(const SensorConfig& config);
+    const SensorConfig& getConfig() const;
 
     // Noise and range configurations
     void setGpsNoise(double stddev);
@@ -33,15 +45,7 @@ public:
     PerceivedEnvironment perceiveEnvironment(const DroneState& trueSelf, const std::vector<DroneState>& truePeers, const Environment& trueEnv);
 
 private:
-    // Standard deviations for Gaussian noise
-    double m_gpsNoise = 1.5;        // meters
-    double m_imuNoise = 0.2;        // m/s and m/s^2
-    double m_barometerNoise = 0.5;  // meters (Z-axis)
-    double m_compassNoise = 0.05;   // radians
-    
-    // Detection ranges
-    double m_lidarRange = 100.0;
-    double m_cameraRange = 200.0;
+    SensorConfig m_config;
 
     std::mt19937 m_rng;
 };

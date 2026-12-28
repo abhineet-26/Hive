@@ -272,3 +272,165 @@ TEST(ProtocolContractTest, SnapshotIncludesExtendedBridgeMetadata) {
     EXPECT_TRUE(doc["replay"]["recording"].get<bool>());
     EXPECT_EQ(doc["replay"]["frameCount"], 10u);
 }
+
+TEST(ProtocolContractTest, ValidatesSetWeatherCommand) {
+    auto presetOk = hive::protocol::parseAndValidateCommand(R"({
+        "version": 1, "type": "control_command", "requestId": "wx-1",
+        "command": "set_weather", "payload": { "condition": "rainy" }
+    })");
+    EXPECT_TRUE(presetOk.ok);
+
+    auto customOk = hive::protocol::parseAndValidateCommand(R"({
+        "version": 1, "type": "control_command", "requestId": "wx-2",
+        "command": "set_weather",
+        "payload": { "condition": "foggy", "windX": 12.5, "windY": -30.0, "windZ": 0.0, "isNight": true }
+    })");
+    EXPECT_TRUE(customOk.ok);
+
+    auto missingCond = hive::protocol::parseAndValidateCommand(R"({
+        "version": 1, "type": "control_command", "requestId": "wx-3",
+        "command": "set_weather", "payload": { "windX": 5.0 }
+    })");
+    EXPECT_FALSE(missingCond.ok);
+    EXPECT_EQ(missingCond.errorResult.error->code, "INVALID_PAYLOAD");
+
+    auto badCond = hive::protocol::parseAndValidateCommand(R"({
+        "version": 1, "type": "control_command", "requestId": "wx-4",
+        "command": "set_weather", "payload": { "condition": "tornado" }
+    })");
+    EXPECT_FALSE(badCond.ok);
+    EXPECT_EQ(badCond.errorResult.error->code, "OUT_OF_RANGE");
+
+    auto windHigh = hive::protocol::parseAndValidateCommand(R"({
+        "version": 1, "type": "control_command", "requestId": "wx-5",
+        "command": "set_weather", "payload": { "condition": "clear", "windX": 30.1 }
+    })");
+    EXPECT_FALSE(windHigh.ok);
+    EXPECT_EQ(windHigh.errorResult.error->code, "OUT_OF_RANGE");
+
+    auto windLow = hive::protocol::parseAndValidateCommand(R"({
+        "version": 1, "type": "control_command", "requestId": "wx-6",
+        "command": "set_weather", "payload": { "condition": "clear", "windY": -31.0 }
+    })");
+    EXPECT_FALSE(windLow.ok);
+    EXPECT_EQ(windLow.errorResult.error->code, "OUT_OF_RANGE");
+
+    auto badNight = hive::protocol::parseAndValidateCommand(R"({
+        "version": 1, "type": "control_command", "requestId": "wx-7",
+        "command": "set_weather", "payload": { "condition": "clear", "isNight": "yes" }
+    })");
+    EXPECT_FALSE(badNight.ok);
+    EXPECT_EQ(badNight.errorResult.error->code, "INVALID_PAYLOAD");
+}
+
+TEST(ProtocolContractTest, ValidatesSetSensorConfigCommand) {
+    auto partialOk = hive::protocol::parseAndValidateCommand(R"({
+        "version": 1, "type": "control_command", "requestId": "sc-1",
+        "command": "set_sensor_config", "payload": { "gpsNoise": 2.5, "lidarRange": 150.0 }
+    })");
+    EXPECT_TRUE(partialOk.ok);
+
+    auto fullOk = hive::protocol::parseAndValidateCommand(R"({
+        "version": 1, "type": "control_command", "requestId": "sc-2",
+        "command": "set_sensor_config",
+        "payload": {
+            "gpsNoise": 50.0,
+            "imuNoise": 10.0,
+            "compassNoise": 1.5,
+            "barometerNoise": 20.0,
+            "lidarRange": 5.0,
+            "cameraRange": 500.0
+        }
+    })");
+    EXPECT_TRUE(fullOk.ok);
+
+    auto badType = hive::protocol::parseAndValidateCommand(R"({
+        "version": 1, "type": "control_command", "requestId": "sc-3",
+        "command": "set_sensor_config", "payload": { "imuNoise": "noisy" }
+    })");
+    EXPECT_FALSE(badType.ok);
+    EXPECT_EQ(badType.errorResult.error->code, "INVALID_PAYLOAD");
+
+    auto gpsHigh = hive::protocol::parseAndValidateCommand(R"({
+        "version": 1, "type": "control_command", "requestId": "sc-4",
+        "command": "set_sensor_config", "payload": { "gpsNoise": 55.0 }
+    })");
+    EXPECT_FALSE(gpsHigh.ok);
+    EXPECT_EQ(gpsHigh.errorResult.error->code, "INVALID_PAYLOAD");
+
+    auto gpsNeg = hive::protocol::parseAndValidateCommand(R"({
+        "version": 1, "type": "control_command", "requestId": "sc-5",
+        "command": "set_sensor_config", "payload": { "gpsNoise": -0.5 }
+    })");
+    EXPECT_FALSE(gpsNeg.ok);
+    EXPECT_EQ(gpsNeg.errorResult.error->code, "INVALID_PAYLOAD");
+
+    auto lidarLow = hive::protocol::parseAndValidateCommand(R"({
+        "version": 1, "type": "control_command", "requestId": "sc-6",
+        "command": "set_sensor_config", "payload": { "lidarRange": 2.0 }
+    })");
+    EXPECT_FALSE(lidarLow.ok);
+    EXPECT_EQ(lidarLow.errorResult.error->code, "INVALID_PAYLOAD");
+
+    auto lidarHigh = hive::protocol::parseAndValidateCommand(R"({
+        "version": 1, "type": "control_command", "requestId": "sc-7",
+        "command": "set_sensor_config", "payload": { "lidarRange": 600.0 }
+    })");
+    EXPECT_FALSE(lidarHigh.ok);
+    EXPECT_EQ(lidarHigh.errorResult.error->code, "INVALID_PAYLOAD");
+}
+
+TEST(ProtocolContractTest, SnapshotIncludesWeatherAndSensorConfigAndValidatesBackwardsCompatibility) {
+    hive::BridgeSnapshot snap;
+    snap.simulationTick = 12;
+    snap.simulationTimeSeconds = 0.24;
+    snap.weather.condition = "rainy";
+    snap.weather.wind = { 4.5, -2.0, 0.5 };
+    snap.weather.visibilityMeters = 180.0;
+    snap.weather.dragMultiplier = 1.25;
+    snap.weather.batteryMultiplier = 1.2;
+    snap.weather.isNight = true;
+
+    snap.sensorConfig.gpsNoise = 3.0;
+    snap.sensorConfig.imuNoise = 0.4;
+    snap.sensorConfig.compassNoise = 0.1;
+    snap.sensorConfig.barometerNoise = 1.0;
+    snap.sensorConfig.lidarRange = 120.0;
+    snap.sensorConfig.cameraRange = 250.0;
+
+    std::string raw = hive::protocol::serializeSnapshot(snap);
+    std::string err;
+    ASSERT_TRUE(hive::protocol::isValidSnapshotJson(raw, &err)) << err;
+
+    auto doc = json::parse(raw);
+    EXPECT_EQ(doc["weather"]["condition"], "rainy");
+    EXPECT_DOUBLE_EQ(doc["weather"]["wind"][0].get<double>(), 4.5);
+    EXPECT_DOUBLE_EQ(doc["weather"]["wind"][1].get<double>(), -2.0);
+    EXPECT_DOUBLE_EQ(doc["weather"]["wind"][2].get<double>(), 0.5);
+    EXPECT_DOUBLE_EQ(doc["weather"]["visibilityMeters"].get<double>(), 180.0);
+    EXPECT_DOUBLE_EQ(doc["weather"]["dragMultiplier"].get<double>(), 1.25);
+    EXPECT_DOUBLE_EQ(doc["weather"]["batteryMultiplier"].get<double>(), 1.2);
+    EXPECT_TRUE(doc["weather"]["isNight"].get<bool>());
+
+    EXPECT_DOUBLE_EQ(doc["sensorConfig"]["gpsNoise"].get<double>(), 3.0);
+    EXPECT_DOUBLE_EQ(doc["sensorConfig"]["imuNoise"].get<double>(), 0.4);
+    EXPECT_DOUBLE_EQ(doc["sensorConfig"]["compassNoise"].get<double>(), 0.1);
+    EXPECT_DOUBLE_EQ(doc["sensorConfig"]["barometerNoise"].get<double>(), 1.0);
+    EXPECT_DOUBLE_EQ(doc["sensorConfig"]["lidarRange"].get<double>(), 120.0);
+    EXPECT_DOUBLE_EQ(doc["sensorConfig"]["cameraRange"].get<double>(), 250.0);
+
+    // Backwards compatibility when weather / sensorConfig are omitted
+    doc.erase("weather");
+    doc.erase("sensorConfig");
+    ASSERT_TRUE(hive::protocol::isValidSnapshotJson(doc.dump(), &err)) << err;
+
+    // Invalid optional weather condition rejected
+    auto badWeather = json::parse(raw);
+    badWeather["weather"]["condition"] = "hail";
+    EXPECT_FALSE(hive::protocol::isValidSnapshotJson(badWeather.dump(), &err));
+
+    // Invalid optional sensorConfig range rejected
+    auto badSensor = json::parse(raw);
+    badSensor["sensorConfig"]["lidarRange"] = 2.0;
+    EXPECT_FALSE(hive::protocol::isValidSnapshotJson(badSensor.dump(), &err));
+}

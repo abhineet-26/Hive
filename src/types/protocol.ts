@@ -34,7 +34,9 @@ export type BridgeCommandName =
   | 'replay_start'
   | 'replay_stop'
   | 'replay_clear'
-  | 'replay_save';
+  | 'replay_save'
+  | 'set_weather'
+  | 'set_sensor_config';
 
 export interface BridgeDroneFaults {
   motorFailed: boolean;
@@ -106,6 +108,24 @@ export interface BridgeReplayStatus {
   latestTick: number;
 }
 
+export interface BridgeWeatherState {
+  condition: 'clear' | 'rainy' | 'foggy';
+  wind: [number, number, number];
+  visibilityMeters: number;
+  dragMultiplier: number;
+  batteryMultiplier: number;
+  isNight: boolean;
+}
+
+export interface BridgeSensorConfig {
+  gpsNoise: number;
+  imuNoise: number;
+  compassNoise: number;
+  barometerNoise: number;
+  lidarRange: number;
+  cameraRange: number;
+}
+
 export interface BridgeSnapshot {
   version: typeof PROTOCOL_VERSION;
   type: 'snapshot';
@@ -117,6 +137,8 @@ export interface BridgeSnapshot {
   speedMultiplier?: number;
   networkFault?: BridgeNetworkFault;
   replay?: BridgeReplayStatus;
+  weather?: BridgeWeatherState;
+  sensorConfig?: BridgeSensorConfig;
   drones: BridgeDroneState[];
   metrics: BridgeMetrics;
   events: BridgeEvent[];
@@ -145,9 +167,48 @@ export interface BridgeCommandResult {
   error: BridgeProtocolError | null;
 }
 
+function isFiniteNumber(value: unknown): value is number {
+  return typeof value === 'number' && Number.isFinite(value);
+}
+
+function isValidWeatherState(value: unknown): value is BridgeWeatherState {
+  if (!value || typeof value !== 'object') return false;
+  const w = value as Record<string, unknown>;
+  const validCondition = w.condition === 'clear' || w.condition === 'rainy' || w.condition === 'foggy';
+  const validWind =
+    Array.isArray(w.wind) &&
+    w.wind.length === 3 &&
+    isFiniteNumber(w.wind[0]) &&
+    isFiniteNumber(w.wind[1]) &&
+    isFiniteNumber(w.wind[2]);
+  return (
+    validCondition &&
+    validWind &&
+    isFiniteNumber(w.visibilityMeters) &&
+    isFiniteNumber(w.dragMultiplier) &&
+    isFiniteNumber(w.batteryMultiplier) &&
+    typeof w.isNight === 'boolean'
+  );
+}
+
+function isValidSensorConfig(value: unknown): value is BridgeSensorConfig {
+  if (!value || typeof value !== 'object') return false;
+  const s = value as Record<string, unknown>;
+  return (
+    isFiniteNumber(s.gpsNoise) &&
+    isFiniteNumber(s.imuNoise) &&
+    isFiniteNumber(s.compassNoise) &&
+    isFiniteNumber(s.barometerNoise) &&
+    isFiniteNumber(s.lidarRange) &&
+    isFiniteNumber(s.cameraRange)
+  );
+}
+
 export function isValidBridgeSnapshot(value: unknown): value is BridgeSnapshot {
   if (!value || typeof value !== 'object') return false;
   const v = value as Record<string, unknown>;
+  if (v.weather !== undefined && !isValidWeatherState(v.weather)) return false;
+  if (v.sensorConfig !== undefined && !isValidSensorConfig(v.sensorConfig)) return false;
   return (
     v.version === PROTOCOL_VERSION &&
     v.type === 'snapshot' &&
