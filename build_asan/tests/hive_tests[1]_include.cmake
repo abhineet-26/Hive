@@ -1,5 +1,0 @@
-if(EXISTS "/home/abhi/Desktop/SkillUp/Drone Simulator/hive/build_asan/tests/hive_tests[1]_tests.cmake")
-  include("/home/abhi/Desktop/SkillUp/Drone Simulator/hive/build_asan/tests/hive_tests[1]_tests.cmake")
-else()
-  add_test(hive_tests_NOT_BUILT hive_tests_NOT_BUILT)
-endif()
