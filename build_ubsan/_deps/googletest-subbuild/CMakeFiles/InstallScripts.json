@@ -1,7 +1,0 @@
-{
-	"InstallScripts" : 
-	[
-		"/home/abhi/Desktop/SkillUp/Drone Simulator/hive/build_ubsan/_deps/googletest-subbuild/cmake_install.cmake"
-	],
-	"Parallel" : false
-}
