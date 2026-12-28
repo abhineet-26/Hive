@@ -1,0 +1,154 @@
+# HIVE Bridge Protocol Contract (v1)
+
+Canonical endpoint:
+- WebSocket: `ws://localhost:9002/ws`
+- HTTP Health: `GET http://localhost:9002/health`
+
+Protocol version: `1` (`hive::PROTOCOL_VERSION`).
+
+Every WebSocket message is a JSON object containing `"version": 1` and a distinct `"type"`.
+
+## 1. Server → Client: `snapshot`
+
+Published periodically by `hive_server` (~20 Hz target) with authoritative C++ simulation state.
+
+```json
+{
+  "version": 1,
+  "type": "snapshot",
+  "simulationTick": 1200,
+  "simulationTimeSeconds": 60.0,
+  "status": "running",
+  "scenarioId": "GRID-07",
+  "drones": [
+    {
+      "id": 1,
+      "role": "LEADER",
+      "leaderId": 1,
+      "position": [10.0, 12.0, 25.0],
+      "velocity": [1.5, 0.2, 0.0],
+      "acceleration": [0.0, 0.0, 0.0],
+      "orientation": [0.0, 0.0, 0.1],
+      "battery": 98.4,
+      "state": "FOLLOWING",
+      "isAlive": true,
+      "faults": {
+        "motorFailed": false,
+        "gpsFailed": false,
+        "sensorsFailed": false,
+        "batteryDegradeRate": 1.0
+      },
+      "trail": [[9.0, 11.8, 25.0], [10.0, 12.0, 25.0]]
+    }
+  ],
+  "metrics": {
+    "activeDrones": 16,
+    "collisions": 0,
+    "messages": 0,
+    "packetLoss": 0,
+    "leaderChanges": 1,
+    "averageBattery": 98.4,
+    "coveragePercentage": 0.16,
+    "averageTickDurationMs": 0.12,
+    "averageRecoveryTimeMs": 0.0,
+    "tickCount": 1200
+  },
+  "events": [
+    {
+      "id": "EVT-1",
+      "tick": 1200,
+      "timestamp": "2026-12-28T13:30:00Z",
+      "severity": "INFO",
+      "subsystem": "SIM-CORE",
+      "nodeId": "HOST-DAEMON",
+      "message": "Bridge started"
+    }
+  ],
+  "faults": [
+    {
+      "id": "FLT-1",
+      "category": "Leader",
+      "target": "Drone #1",
+      "parameter": "killed",
+      "status": "ACTIVE",
+      "droneId": 1
+    }
+  ]
+}
+```
+
+### Coordinate Convention
+- C++ `Vec3` uses **Z-up** meters (`x`, `y` horizontal plane, `z` altitude).
+- Three.js uses **Y-up** meters. The browser transport (`src/transport/hiveBridgeClient.ts` / `engine.ts`) performs the single conversion `(x, y, z) -> (x, z, y)`.
+
+## 2. Client → Server: `control_command`
+
+```json
+{
+  "version": 1,
+  "type": "control_command",
+  "requestId": "req-1234",
+  "command": "spawn_drones",
+  "payload": { "count": 8 }
+}
+```
+
+### Allow-listed Commands & Payload Bounds
+
+| Command | Payload schema | Notes |
+|---|---|---|
+| `play` | `{}` | Resume/start simulation ticks |
+| `pause` | `{}` | Pause simulation ticks |
+| `resume` | `{}` | Alias for `play` |
+| `stop` | `{}` | Request clean server shutdown |
+| `reset` | `{ count?: int 1..250 }` | Reinitialize swarm (default keeps current count) |
+| `get_status` | `{}` | Triggers immediate snapshot push |
+| `spawn_drones` | `{ count: int 1..250 }` | Add N drones (accepts legacy `spawn_drone` with default `count: 1`) |
+| `remove_drone` | `{ droneId?: uint32 }` | Remove specified drone or last drone |
+| `kill_leader` | `{}` | Kill current leader agent |
+| `kill_drone` | `{ droneId?: uint32 }` | Kill specified drone or last alive drone |
+| `fail_motor` | `{ droneId?: uint32 }` | Trigger motor failure |
+| `fail_gps` | `{ droneId?: uint32 }` | Trigger GPS failure |
+| `fail_sensors` | `{ droneId?: uint32 }` | Trigger sensor failure |
+| `degrade_battery` | `{ droneId?: uint32, multiplier: double 0.1..50.0 }` | Increase/adjust battery drain rate |
+
+## 3. Server → Client: `command_result`
+
+Every received frame (valid or invalid) yields an explicit response:
+
+```json
+{
+  "version": 1,
+  "type": "command_result",
+  "requestId": "req-1234",
+  "command": "spawn_drones",
+  "status": "accepted",
+  "error": null
+}
+```
+
+On rejection:
+
+```json
+{
+  "version": 1,
+  "type": "command_result",
+  "requestId": "req-1234",
+  "command": "spawn_drones",
+  "status": "rejected",
+  "error": {
+    "code": "OUT_OF_RANGE",
+    "message": "payload.count must be between 1 and 250"
+  }
+}
+```
+
+Error codes:
+- `INVALID_JSON`
+- `UNSUPPORTED_VERSION`
+- `INVALID_TYPE`
+- `MISSING_REQUEST_ID`
+- `UNKNOWN_COMMAND`
+- `INVALID_PAYLOAD`
+- `OUT_OF_RANGE`
+- `EXECUTION_FAILED`

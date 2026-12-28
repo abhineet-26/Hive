@@ -20,6 +20,7 @@ add_executable(hive_tests
     ../core/tests/test_replay.cpp
     ../core/tests/test_faults.cpp
     ../bridge/tests/test_bridge.cpp
+    ../bridge/tests/test_protocol_contract.cpp
 )
 
 target_include_directories(hive_tests PRIVATE ../core/include ../bridge/include)

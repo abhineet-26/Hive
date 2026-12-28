@@ -1,12 +1,13 @@
 # bridge/CMakeLists.txt
 
-add_library(hive_bridge STATIC src/HiveBridge.cpp)
+add_library(hive_bridge STATIC
+    src/HiveProtocol.cpp
+    src/HiveBridge.cpp
+)
 
-# bridge needs crow_all.h and core headers
+# bridge needs crow_all.h and core headers (including nlohmann/json.hpp)
 target_include_directories(hive_bridge PUBLIC include)
 
-# Because bridge depends on core (for SimEngine, DroneState) and uses crow
-# and networking/threading. We need to link appropriately.
 find_package(Threads REQUIRED)
 target_link_libraries(hive_bridge PUBLIC hive_core Threads::Threads)
 

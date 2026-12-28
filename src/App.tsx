@@ -19,6 +19,8 @@ import { MetricsView } from './components/views/MetricsView';
 import { EventsLogsView } from './components/views/EventsLogsView';
 import { SettingsView } from './components/views/SettingsView';
 import { simulationEngine } from './simulation/engine';
+import { hiveBridgeClient } from './transport/hiveBridgeClient';
+import { BridgeConnectionStatus, BridgeDataMode } from './types/protocol';
 import { SCENARIO_CATALOG } from './simulation/scenarios';
 import {
   DroneState,
@@ -35,6 +37,8 @@ export default function App() {
   const [activeTab, setActiveTab] = useState<NavTabId>('overview');
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState<boolean>(true);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const [dataMode, setDataMode] = useState<BridgeDataMode>('MOCK');
+  const [connectionStatus, setConnectionStatus] = useState<BridgeConnectionStatus>('disconnected');
 
   // Simulation controls state
   const [controls, setControls] = useState<SimulationControlState>({
@@ -71,6 +75,38 @@ export default function App() {
     }, 3800);
   }, []);
 
+  // Connect to C++ Crow bridge (ws://localhost:9002/ws) with graceful MOCK fallback
+  useEffect(() => {
+    const offStatus = hiveBridgeClient.onStatusChange((status) => {
+      setConnectionStatus(status);
+      simulationEngine.setConnectionStatus(status);
+      setDataMode(simulationEngine.dataMode);
+    });
+    const offSnapshot = hiveBridgeClient.onSnapshot((snapshot) => {
+      simulationEngine.applyAuthoritativeSnapshot(snapshot);
+      setDataMode('LIVE');
+      setControls((prev) => ({
+        ...prev,
+        isRunning: snapshot.status === 'running',
+        targetDroneCount: snapshot.drones.length
+      }));
+    });
+    const offResult = hiveBridgeClient.onCommandResult((result) => {
+      if (result.status === 'rejected') {
+        showToast(`Bridge rejected ${result.command}: ${result.error?.code || 'ERROR'}`);
+      }
+    });
+
+    hiveBridgeClient.connect();
+
+    return () => {
+      offStatus();
+      offSnapshot();
+      offResult();
+      hiveBridgeClient.disconnect();
+    };
+  }, [showToast]);
+
   // Sync with simulation engine on state changes and heartbeat ticks
   useEffect(() => {
     const unsubscribe = simulationEngine.subscribe(() => {
@@ -78,6 +114,7 @@ export default function App() {
       setDrones([...simulationEngine.drones]);
       setActiveFaults([...simulationEngine.activeFaults]);
       setEvents([...simulationEngine.events]);
+      setDataMode(simulationEngine.dataMode);
       setControls((prev) => {
         if (prev.activeScenarioId !== simulationEngine.activeScenarioId) {
           return { ...prev, activeScenarioId: simulationEngine.activeScenarioId as ScenarioId };
@@ -100,15 +137,19 @@ export default function App() {
     setControls((prev) => {
       const next = { ...prev, ...updates };
       if (updates.isRunning !== undefined) {
-        simulationEngine.isRunning = updates.isRunning;
+        if (simulationEngine.dataMode === 'LIVE') {
+          void hiveBridgeClient.sendCommand(updates.isRunning ? 'play' : 'pause', {});
+        } else {
+          simulationEngine.isRunning = updates.isRunning;
+        }
       }
       if (updates.timeDilation !== undefined) {
         simulationEngine.timeDilation = updates.timeDilation;
       }
-      if (updates.topology !== undefined) {
+      if (updates.topology !== undefined && simulationEngine.dataMode !== 'LIVE') {
         simulationEngine.setFormationTopology(updates.topology);
       }
-      if (updates.activeScenarioId !== undefined) {
+      if (updates.activeScenarioId !== undefined && simulationEngine.dataMode !== 'LIVE') {
         simulationEngine.initScenario(updates.activeScenarioId);
       }
       return next;
@@ -131,10 +172,41 @@ export default function App() {
     setActiveTab('overview');
   }, []);
 
-  // Proposal execution
+  // Proposal execution (routes through validated C++ bridge in LIVE mode)
   const handleExecuteProposal = useCallback(
     (proposal: MissionProposal) => {
-      showToast(`Mission Proposal Verified & Committed: ${proposal.tool}`);
+      if (simulationEngine.dataMode === 'LIVE') {
+        if (proposal.tool === 'hive_cmd_spawn_drones') {
+          const count = Math.max(1, Math.min(250, Number(proposal.parameters.count) || 16));
+          void hiveBridgeClient.sendCommand('spawn_drones', { count }).then((res) => {
+            showToast(res.status === 'accepted'
+              ? `Bridge accepted spawn_drones (${count})`
+              : `Rejected: ${res.error?.message || res.error?.code}`);
+          });
+          return;
+        }
+        if (proposal.tool === 'hive_cmd_kill_leader') {
+          void hiveBridgeClient.sendCommand('kill_leader', {}).then((res) => {
+            showToast(res.status === 'accepted'
+              ? 'Bridge accepted kill_leader'
+              : `Rejected: ${res.error?.message || res.error?.code}`);
+          });
+          return;
+        }
+        if (proposal.tool === 'hive_cmd_inject_fault' && proposal.parameters.fault_type === 'motor_degrade') {
+          const droneId = proposal.parameters.target_drone_id;
+          void hiveBridgeClient.sendCommand('fail_motor', droneId ? { droneId } : {}).then((res) => {
+            showToast(res.status === 'accepted'
+              ? 'Bridge accepted fail_motor'
+              : `Rejected: ${res.error?.message || res.error?.code}`);
+          });
+          return;
+        }
+        showToast(`Tool "${proposal.tool}" is not yet supported by C++ bridge v1.`);
+        return;
+      }
+
+      showToast(`[MOCK] Mission Proposal Applied: ${proposal.tool}`);
 
       if (proposal.tool === 'hive_cmd_spawn_drones') {
         const count = proposal.parameters.count || 16;
@@ -169,9 +241,18 @@ export default function App() {
 
   const handleSpawnSwarm = useCallback(
     (count: number) => {
+      if (simulationEngine.dataMode === 'LIVE') {
+        const bounded = Math.max(1, Math.min(250, count));
+        void hiveBridgeClient.sendCommand('reset', { count: bounded }).then((res) => {
+          showToast(res.status === 'accepted'
+            ? `C++ SimEngine reset with ${bounded} drones.`
+            : `Rejected: ${res.error?.message || res.error?.code}`);
+        });
+        return;
+      }
       simulationEngine.initDrones(count);
       handleUpdateControls({ targetDroneCount: count });
-      showToast(`Swarm re-deployed with ${count} aircraft units.`);
+      showToast(`[MOCK] Swarm re-deployed with ${count} aircraft units.`);
     },
     [handleUpdateControls, showToast]
   );
@@ -203,6 +284,8 @@ export default function App() {
         onOpenSettings={() => setActiveTab('settings')}
         onUpdateControls={handleUpdateControls}
         onSpawnDrones={handleSpawnSwarm}
+        dataMode={dataMode}
+        connectionStatus={connectionStatus}
       />
 
       {/* Body Area with Sidebar and Main Content */}

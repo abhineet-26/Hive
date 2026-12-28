@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { InjectedFault } from '../../types/simulation';
 import { simulationEngine } from '../../simulation/engine';
+import { hiveBridgeClient } from '../../transport/hiveBridgeClient';
 
 interface FaultInjectionViewProps {
   activeFaults: InjectedFault[];
@@ -24,17 +25,30 @@ export const FaultInjectionView: React.FC<FaultInjectionViewProps> = ({
   };
 
   const handleApplyLeaderFailure = () => {
+    if (simulationEngine.dataMode === 'LIVE') {
+      void hiveBridgeClient.sendCommand('kill_leader', {}).then(() => onRefresh());
+      setLeaderConfirmModal(false);
+      return;
+    }
     simulationEngine.injectLeaderFailure();
     setLeaderConfirmModal(false);
     onRefresh();
   };
 
   const handleApplySensorDegradation = () => {
+    if (simulationEngine.dataMode === 'LIVE') {
+      void hiveBridgeClient.sendCommand('fail_gps', { droneId: targetDroneId }).then(() => onRefresh());
+      return;
+    }
     simulationEngine.injectSensorDegradation(targetDroneId, gpsNoiseVal);
     onRefresh();
   };
 
   const handleApplyActuatorFault = () => {
+    if (simulationEngine.dataMode === 'LIVE') {
+      void hiveBridgeClient.sendCommand('fail_motor', { droneId: targetDroneId }).then(() => onRefresh());
+      return;
+    }
     const drone = simulationEngine.drones.find((d) => d.id === targetDroneId);
     if (drone) {
       drone.speed = Math.max(2, drone.speed * 0.65);

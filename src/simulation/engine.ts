@@ -8,9 +8,34 @@ import {
   Vec3D,
   InjectedFault
 } from '../types/simulation';
+import {
+  BridgeConnectionStatus,
+  BridgeDataMode,
+  BridgeDroneState,
+  BridgeSnapshot
+} from '../types/protocol';
 import { generateScenarioObstacles, SCENARIO_CATALOG } from './scenarios';
 
+function mapCppBehaviorState(
+  state: BridgeDroneState['state'],
+  isAlive: boolean,
+  hasFault: boolean
+): DroneBehaviorState {
+  if (!isAlive || hasFault) return 'FAULTED';
+  switch (state) {
+    case 'AVOIDING':   return 'AVOIDING';
+    case 'FOLLOWING':  return 'FORMATION_HOLD';
+    case 'PATROLLING': return 'TRACKING';
+    case 'SEARCHING':  return 'SEEKING';
+    case 'IDLE':
+    default:           return 'HOVERING';
+  }
+}
+
 export class HiveSimulationEngine {
+  public dataMode: BridgeDataMode = 'MOCK';
+  public connectionStatus: BridgeConnectionStatus = 'disconnected';
+  private liveMetrics: SwarmMetrics | null = null;
   public drones: DroneState[] = [];
   public obstacles: ObstacleObject[] = [];
   public events: SimEvent[] = [];
@@ -284,8 +309,9 @@ export class HiveSimulationEngine {
     return { ax, ay, az, isAvoiding };
   }
 
-  // Authoritative RK4 Step Loop
+  // Authoritative RK4 Step Loop (disabled while LIVE C++ bridge snapshots are active)
   public step(dtSeconds: number = 0.05) {
+    if (this.dataMode === 'LIVE') return;
     if (!this.isRunning) return;
 
     const dt = dtSeconds * this.timeDilation;
@@ -697,7 +723,135 @@ export class HiveSimulationEngine {
     this.notify();
   }
 
+  public setConnectionStatus(status: BridgeConnectionStatus) {
+    this.connectionStatus = status;
+    if (status === 'disconnected') {
+      // Fall back honestly to MOCK mode if disconnected from C++ bridge
+      this.dataMode = 'MOCK';
+      this.liveMetrics = null;
+    }
+    this.notify();
+  }
+
+  /**
+   * Applies an authoritative C++ bridge protocol v1 snapshot verbatim.
+   * Performs the single coordinate conversion: C++ Z-up (x, y, z) -> Three.js Y-up (x, z, y).
+   * Never sends interpolated browser transforms back to C++.
+   */
+  public applyAuthoritativeSnapshot(snapshot: BridgeSnapshot) {
+    this.dataMode = 'LIVE';
+    this.tickCount = snapshot.simulationTick;
+    this.simTimeSeconds = snapshot.simulationTimeSeconds;
+    this.isRunning = snapshot.status === 'running';
+
+    if (snapshot.scenarioId && snapshot.scenarioId !== this.activeScenarioId && SCENARIO_CATALOG[snapshot.scenarioId]) {
+      this.activeScenarioId = snapshot.scenarioId;
+      this.obstacles = generateScenarioObstacles(snapshot.scenarioId);
+    }
+
+    const mappedDrones: DroneState[] = snapshot.drones.map((d) => {
+      // C++ Z-up -> Three.js Y-up
+      const position: Vec3D = { x: d.position[0], y: d.position[2], z: d.position[1] };
+      const velocity: Vec3D = { x: d.velocity[0], y: d.velocity[2], z: d.velocity[1] };
+      const acceleration: Vec3D = { x: d.acceleration[0], y: d.acceleration[2], z: d.acceleration[1] };
+      const speed = Math.sqrt(velocity.x * velocity.x + velocity.y * velocity.y + velocity.z * velocity.z);
+      const heading = speed > 0.05 ? Math.atan2(velocity.x, velocity.z) : d.orientation[2];
+      const hasFault = !d.isAlive || d.faults.motorFailed || d.faults.gpsFailed || d.faults.sensorsFailed;
+      const faultReasons: string[] = [];
+      if (!d.isAlive) faultReasons.push('OFFLINE');
+      if (d.faults.motorFailed) faultReasons.push('MOTOR_FAIL');
+      if (d.faults.gpsFailed) faultReasons.push('GPS_FAIL');
+      if (d.faults.sensorsFailed) faultReasons.push('SENSOR_FAIL');
+      if (d.faults.batteryDegradeRate > 1.0) faultReasons.push(`BAT_DEG_${d.faults.batteryDegradeRate}x`);
+
+      const trail: Vec3D[] = (d.trail || []).map((pt) => ({ x: pt[0], y: pt[2], z: pt[1] }));
+
+      return {
+        id: d.id,
+        role: d.role,
+        state: mapCppBehaviorState(d.state, d.isAlive, hasFault),
+        position,
+        velocity,
+        acceleration,
+        heading,
+        pitch: d.orientation[1],
+        roll: d.orientation[0],
+        altitude: position.y,
+        battery: d.battery,
+        temperature: 36.0,
+        leaderId: d.leaderId,
+        neighborsCount: 0,
+        neighborIds: [],
+        signalRssi: -45,
+        packetLoss: 0,
+        lastBeaconTime: Date.now(),
+        trail: trail.length > 0 ? trail : [position],
+        isFaulted: hasFault,
+        faultType: faultReasons.length > 0 ? faultReasons.join(', ') : undefined,
+        targetOffset: { x: 0, y: 0, z: 0 },
+        speed
+      };
+    });
+
+    this.drones = mappedDrones;
+    this.targetDroneCount = mappedDrones.length;
+
+    const leader = mappedDrones.find((d) => d.role === 'LEADER' && !d.isFaulted);
+    if (leader) {
+      this.currentLeaderId = leader.id;
+    }
+
+    this.events = snapshot.events.map((ev) => ({
+      id: ev.id,
+      tick: ev.tick,
+      timestamp: ev.timestamp,
+      severity: ev.severity,
+      subsystem: ev.subsystem,
+      nodeId: ev.nodeId,
+      message: ev.message,
+      latencyMs: 0
+    }));
+
+    this.activeFaults = snapshot.faults.map((f) => ({
+      id: f.id,
+      category: f.category,
+      target: f.target,
+      parameter: f.parameter,
+      timeActiveSeconds: 0,
+      swarmImpact: 'Reported by C++ SimEngine',
+      status: f.status,
+      droneId: f.droneId
+    }));
+
+    const avgVel = mappedDrones.reduce((s, d) => s + d.speed, 0) / Math.max(1, mappedDrones.length);
+    const avgAlt = mappedDrones.reduce((s, d) => s + d.altitude, 0) / Math.max(1, mappedDrones.length);
+    const m = snapshot.metrics;
+    this.liveMetrics = {
+      activeCount: mappedDrones.filter((d) => !d.isFaulted).length,
+      totalCount: mappedDrones.length,
+      collisionCount: m.collisions,
+      nearMissesCount: 0,
+      coverageRatio: Math.round(m.coveragePercentage * 10) / 10,
+      resolvedCells: Math.round((m.coveragePercentage / 100) * 1600),
+      totalCells: 1600,
+      avgBattery: Math.round(m.averageBattery * 10) / 10,
+      avgVelocity: Math.round(avgVel * 10) / 10,
+      avgAltitude: Math.round(avgAlt * 10) / 10,
+      packetLossRate: m.packetLoss,
+      p2pJitterMs: 0,
+      swarmCommRateMsgSec: m.messages,
+      tickDurationMs: Math.round(m.averageTickDurationMs * 100) / 100,
+      leaderReelections: m.leaderChanges,
+      currentLeaderId: this.currentLeaderId
+    };
+
+    this.notify();
+  }
+
   public getMetrics(): SwarmMetrics {
+    if (this.dataMode === 'LIVE' && this.liveMetrics) {
+      return this.liveMetrics;
+    }
     const active = this.drones.filter((d) => !d.isFaulted);
     const avgBat = this.drones.reduce((sum, d) => sum + d.battery, 0) / Math.max(1, this.drones.length);
     const avgVel = this.drones.reduce((sum, d) => sum + d.speed, 0) / Math.max(1, this.drones.length);

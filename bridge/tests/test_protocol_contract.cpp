@@ -1,0 +1,176 @@
+#include <gtest/gtest.h>
+#include "hive/HiveProtocol.hpp"
+#include "hive/Metrics.hpp"
+#include <nlohmann/json.hpp>
+
+using json = nlohmann::json;
+
+TEST(ProtocolContractTest, SnapshotContainsRequiredFields) {
+    hive::BridgeSnapshot snap;
+    snap.simulationTick = 42;
+    snap.simulationTimeSeconds = 0.84;
+    snap.status = "running";
+    snap.scenarioId = "GRID-07";
+
+    hive::DroneState d;
+    d.id = 1;
+    d.role = hive::DroneRole::LEADER;
+    d.leaderId = 1;
+    d.position = hive::Vec3(10.0, 20.0, 30.0);
+    d.velocity = hive::Vec3(1.0, -0.5, 0.25);
+    d.acceleration = hive::Vec3(0.1, 0.0, 0.0);
+    d.orientation = hive::Vec3(0.0, 0.05, 1.57);
+    d.battery = 87.5;
+    d.state = hive::BehavioralState::FOLLOWING;
+    d.isAlive = true;
+    d.motorFailed = false;
+    d.gpsFailed = true;
+    for (int i = 0; i < 30; ++i) {
+        d.addTrailPoint(hive::Vec3(i, i, 20.0));
+    }
+    snap.drones.push_back(d);
+
+    auto metrics = std::make_shared<hive::Metrics>();
+    metrics->setActiveDrones(1);
+    metrics->setAverageBattery(87.5);
+    metrics->setCoveragePercentage(12.3);
+    metrics->incrementLeaderChanges();
+    snap.metrics = metrics;
+
+    snap.events.push_back(hive::BridgeEvent{
+        "EVT-1", 42, "2026-12-28T13:30:00Z", "WARN", "SIM-CORE", "#1", "GPS degraded"
+    });
+    snap.faults.push_back(hive::BridgeFault{
+        "FLT-1", "Sensor", "Drone #1", "gpsFailed", "ACTIVE", 1u
+    });
+
+    std::string raw = hive::protocol::serializeSnapshot(snap);
+    std::string err;
+    ASSERT_TRUE(hive::protocol::isValidSnapshotJson(raw, &err)) << err;
+
+    auto doc = json::parse(raw);
+    EXPECT_EQ(doc["version"], hive::PROTOCOL_VERSION);
+    EXPECT_EQ(doc["type"], "snapshot");
+    EXPECT_EQ(doc["simulationTick"], 42);
+    EXPECT_EQ(doc["scenarioId"], "GRID-07");
+    ASSERT_EQ(doc["drones"].size(), 1u);
+    EXPECT_EQ(doc["drones"][0]["role"], "LEADER");
+    EXPECT_EQ(doc["drones"][0]["leaderId"], 1);
+    EXPECT_EQ(doc["drones"][0]["orientation"][2], 1.57);
+    EXPECT_TRUE(doc["drones"][0]["faults"]["gpsFailed"].get<bool>());
+    EXPECT_EQ(doc["drones"][0]["trail"].size(), hive::MAX_SNAPSHOT_TRAIL_POINTS);
+    EXPECT_EQ(doc["metrics"]["leaderChanges"], 1);
+    EXPECT_EQ(doc["events"].size(), 1u);
+    EXPECT_EQ(doc["faults"].size(), 1u);
+    EXPECT_EQ(doc["faults"][0]["droneId"], 1);
+}
+
+TEST(ProtocolContractTest, AcceptsValidControlCommand) {
+    auto out = hive::protocol::parseAndValidateCommand(R"({
+        "version": 1,
+        "type": "control_command",
+        "requestId": "req-101",
+        "command": "spawn_drones",
+        "payload": { "count": 12 }
+    })");
+    ASSERT_TRUE(out.ok);
+    EXPECT_EQ(out.command.version, 1);
+    EXPECT_EQ(out.command.requestId, "req-101");
+    EXPECT_EQ(out.command.command, "spawn_drones");
+}
+
+TEST(ProtocolContractTest, RejectsMalformedJson) {
+    auto out = hive::protocol::parseAndValidateCommand("{not json");
+    ASSERT_FALSE(out.ok);
+    ASSERT_TRUE(out.errorResult.error.has_value());
+    EXPECT_EQ(out.errorResult.error->code, "INVALID_JSON");
+}
+
+TEST(ProtocolContractTest, RejectsUnsupportedVersion) {
+    auto out = hive::protocol::parseAndValidateCommand(R"({
+        "version": 99,
+        "type": "control_command",
+        "requestId": "req-v",
+        "command": "play",
+        "payload": {}
+    })");
+    ASSERT_FALSE(out.ok);
+    EXPECT_EQ(out.errorResult.error->code, "UNSUPPORTED_VERSION");
+    EXPECT_EQ(out.errorResult.requestId, "req-v");
+}
+
+TEST(ProtocolContractTest, RejectsWrongMessageType) {
+    auto out = hive::protocol::parseAndValidateCommand(R"({
+        "version": 1,
+        "type": "snapshot",
+        "requestId": "req-t",
+        "command": "play",
+        "payload": {}
+    })");
+    ASSERT_FALSE(out.ok);
+    EXPECT_EQ(out.errorResult.error->code, "INVALID_TYPE");
+}
+
+TEST(ProtocolContractTest, RejectsMissingRequestId) {
+    auto out = hive::protocol::parseAndValidateCommand(R"({
+        "version": 1,
+        "type": "control_command",
+        "command": "pause",
+        "payload": {}
+    })");
+    ASSERT_FALSE(out.ok);
+    EXPECT_EQ(out.errorResult.error->code, "MISSING_REQUEST_ID");
+}
+
+TEST(ProtocolContractTest, RejectsUnknownCommand) {
+    auto out = hive::protocol::parseAndValidateCommand(R"({
+        "version": 1,
+        "type": "control_command",
+        "requestId": "req-u",
+        "command": "exec_shell",
+        "payload": {}
+    })");
+    ASSERT_FALSE(out.ok);
+    EXPECT_EQ(out.errorResult.error->code, "UNKNOWN_COMMAND");
+}
+
+TEST(ProtocolContractTest, RejectsOutOfRangeSpawnCount) {
+    auto out = hive::protocol::parseAndValidateCommand(R"({
+        "version": 1,
+        "type": "control_command",
+        "requestId": "req-oob",
+        "command": "spawn_drones",
+        "payload": { "count": 9999 }
+    })");
+    ASSERT_FALSE(out.ok);
+    EXPECT_EQ(out.errorResult.error->code, "OUT_OF_RANGE");
+}
+
+TEST(ProtocolContractTest, RejectsInvalidBatteryMultiplier) {
+    auto out = hive::protocol::parseAndValidateCommand(R"({
+        "version": 1,
+        "type": "control_command",
+        "requestId": "req-bat",
+        "command": "degrade_battery",
+        "payload": { "multiplier": 0.01 }
+    })");
+    ASSERT_FALSE(out.ok);
+    EXPECT_EQ(out.errorResult.error->code, "OUT_OF_RANGE");
+}
+
+TEST(ProtocolContractTest, SerializesCommandResultAcceptedAndRejected) {
+    auto okStr = hive::protocol::serializeCommandResult(hive::CommandResult::accept("req-1", "play"));
+    auto okJson = json::parse(okStr);
+    EXPECT_EQ(okJson["version"], 1);
+    EXPECT_EQ(okJson["type"], "command_result");
+    EXPECT_EQ(okJson["requestId"], "req-1");
+    EXPECT_EQ(okJson["status"], "accepted");
+    EXPECT_TRUE(okJson["error"].is_null());
+
+    auto errStr = hive::protocol::serializeCommandResult(
+        hive::CommandResult::reject("req-2", "spawn_drones", "OUT_OF_RANGE", "too many"));
+    auto errJson = json::parse(errStr);
+    EXPECT_EQ(errJson["status"], "rejected");
+    EXPECT_EQ(errJson["error"]["code"], "OUT_OF_RANGE");
+    EXPECT_EQ(errJson["error"]["message"], "too many");
+}

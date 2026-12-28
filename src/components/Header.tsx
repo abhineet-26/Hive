@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { SwarmMetrics, SimulationControlState, CameraMode, FormationTopology } from '../types/simulation';
+import { BridgeConnectionStatus, BridgeDataMode } from '../types/protocol';
 
 interface HeaderProps {
   metrics: SwarmMetrics;
@@ -11,6 +12,8 @@ interface HeaderProps {
   onOpenSettings: () => void;
   onUpdateControls?: (updates: Partial<SimulationControlState>) => void;
   onSpawnDrones?: (count: number) => void;
+  dataMode?: BridgeDataMode;
+  connectionStatus?: BridgeConnectionStatus;
 }
 
 export const Header: React.FC<HeaderProps> = ({
@@ -23,6 +26,8 @@ export const Header: React.FC<HeaderProps> = ({
   onOpenSettings,
   onUpdateControls,
   onSpawnDrones,
+  dataMode = 'MOCK',
+  connectionStatus = 'disconnected',
 }) => {
   // Collapsible Control Bar Drawer state
   const [isControlsDrawerOpen, setIsControlsDrawerOpen] = useState(false);
@@ -48,8 +53,25 @@ export const Header: React.FC<HeaderProps> = ({
                 <span className="font-sans font-extrabold text-[13px] text-white tracking-wide">
                   DF-OPS-UAS
                 </span>
-                <span className="text-[#22c55e] font-mono text-[9px] font-bold">
-                  LIVE
+                <span
+                  className={`font-mono text-[9px] font-bold ${
+                    dataMode === 'LIVE' && connectionStatus === 'connected'
+                      ? 'text-[#22c55e]'
+                      : connectionStatus === 'stale'
+                      ? 'text-[#f59e0b]'
+                      : connectionStatus === 'connecting'
+                      ? 'text-[#38bdf8]'
+                      : 'text-[#94a3b8]'
+                  }`}
+                  title={`Bridge status: ${connectionStatus} (ws://localhost:9002/ws)`}
+                >
+                  {dataMode === 'LIVE' && connectionStatus === 'connected'
+                    ? 'LIVE'
+                    : connectionStatus === 'stale'
+                    ? 'STALE'
+                    : connectionStatus === 'connecting'
+                    ? 'CONNECTING'
+                    : 'MOCK'}
                 </span>
               </div>
               <span className="font-mono text-[9px] text-[#94a3b8] mt-0.5">

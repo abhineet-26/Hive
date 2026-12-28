@@ -10,6 +10,26 @@ const PORT = process.env.PORT ? parseInt(process.env.PORT) : 3000;
 
 app.use(express.json());
 
+const BRIDGE_HTTP_URL = process.env.HIVE_BRIDGE_HTTP_URL || 'http://localhost:9002';
+
+// Bridge health check endpoint for frontend diagnostics
+app.get('/api/bridge-health', async (_req: Request, res: Response) => {
+  try {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 1500);
+    const response = await fetch(`${BRIDGE_HTTP_URL}/health`, { signal: controller.signal });
+    clearTimeout(timer);
+    if (!response.ok) {
+      res.status(502).json({ status: 'unreachable', httpStatus: response.status });
+      return;
+    }
+    const data = await response.json();
+    res.json({ ...data, bridgeHttpUrl: BRIDGE_HTTP_URL });
+  } catch {
+    res.status(503).json({ status: 'offline', bridgeHttpUrl: BRIDGE_HTTP_URL });
+  }
+});
+
 // Initialize Google GenAI client if key is present
 const apiKey = process.env.GEMINI_API_KEY || '';
 const ai = apiKey ? new GoogleGenAI({ apiKey }) : null;
