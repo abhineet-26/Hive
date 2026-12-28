@@ -35,6 +35,16 @@ public:
     void degradeBattery(double multiplier) { m_state.batteryDegradeRate = multiplier; }
     void failGPS() { m_state.gpsFailed = true; }
     void failSensors() { m_state.sensorsFailed = true; }
+    void clearFaults() {
+        m_state.isAlive = true;
+        m_state.motorFailed = false;
+        m_state.gpsFailed = false;
+        m_state.sensorsFailed = false;
+        m_state.batteryDegradeRate = 1.0;
+        if (m_state.battery <= 0.0) {
+            m_state.battery = 100.0;
+        }
+    }
 
 private:
     DroneState m_state;

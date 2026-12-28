@@ -47,21 +47,8 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
   const [isAiSubmitting, setIsAiSubmitting] = useState(false);
   const [showDeploySizer, setShowDeploySizer] = useState(false);
   const [deployCount, setDeployCount] = useState<number>(controls.targetDroneCount || 64);
-  const [proposal, setProposal] = useState<MissionProposal | null>({
-    tool: 'hive_cmd_formation_reconfigure',
-    parameters: { topology: 'Hexagonal Lattice', altitude: 24.0, spacing: 6.2 },
-    confidence: 0.98,
-    summary: 'Direct swarm to execute low-altitude canyon transit between Midtown Skyscraper corridors.',
-    auditChecks: [
-      'Bounded by Grid-07 skyscraper hulls',
-      'Tangential corridor steering active (avoidBuffer 4.8m)',
-      '0 hull intersection conflicts predicted'
-    ],
-    requiresOperatorConfirmation: true,
-    requestId: 'CMD-9024',
-    source: 'gemini-2.5-flash',
-    status: 'AWAITING_AUTHORIZATION'
-  });
+  const [proposal, setProposal] = useState<MissionProposal | null>(null);
+  const [aiError, setAiError] = useState<string | null>(null);
 
   // Dynamic UTC live clock for HUD
   const [liveUtc, setLiveUtc] = useState(() => new Date().toISOString().substring(11, 19));
@@ -81,36 +68,36 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
     const text = textToSend || cmdInput;
     if (!text.trim()) return;
     setIsAiSubmitting(true);
+    setAiError(null);
     try {
       const res = await fetch('/api/mission-planner', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           prompt: text,
-          activeScenario: SCENARIO_CATALOG[controls.activeScenarioId]?.name,
+          activeScenario: SCENARIO_CATALOG[controls.activeScenarioId]?.name || controls.activeScenarioId,
           droneCount: drones.length,
+          status: simulationEngine.isRunning ? 'running' : 'paused',
           metrics
         })
       });
-      if (res.ok) {
-        const data = await res.json();
-        if (data.proposal) {
-          setProposal(data.proposal);
-          setShowCopilotDrawer(true);
-        }
+      const data = await res.json();
+      if (!res.ok || !data.success || !data.proposal) {
+        setProposal(null);
+        setAiError(data?.error?.message || `Planner returned HTTP ${res.status}`);
+        setShowCopilotDrawer(true);
+        return;
       }
-    } catch {
       setProposal({
-        tool: 'hive_cmd_vector_adjustment',
-        parameters: { targetWaypoint: 'WP3', speedLimit: 28 },
-        confidence: 0.94,
-        summary: 'Execute route adjustment to WP3 canyon lane with obstacle clearance envelope.',
-        auditChecks: ['Safe proximity margin verified', 'Corridor clearance nominal'],
-        requiresOperatorConfirmation: true,
-        requestId: `CMD-${Math.floor(1000 + Math.random() * 9000)}`,
-        source: 'gemini-2.5-flash',
-        status: 'AWAITING_AUTHORIZATION'
+        ...data.proposal,
+        requestId: data.requestId,
+        source: data.source,
+        status: data.proposal.readOnly ? 'COMMITTED' : 'AWAITING_AUTHORIZATION'
       });
+      setShowCopilotDrawer(true);
+    } catch (err: any) {
+      setProposal(null);
+      setAiError(err?.message || 'Unable to reach /api/mission-planner');
       setShowCopilotDrawer(true);
     } finally {
       setIsAiSubmitting(false);
@@ -358,6 +345,22 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
               </div>
             </div>
           </div>
+
+          {/* AI COPILOT ERROR BANNER */}
+          {showCopilotDrawer && aiError && !proposal && (
+            <div className="bg-[#1f1215]/95 backdrop-blur-2xl border border-[#F06B72]/50 rounded-2xl p-4 shadow-2xl flex items-center justify-between gap-3 pointer-events-auto">
+              <div className="flex items-center gap-2 font-mono text-xs text-[#ffb4ab]">
+                <span className="material-symbols-outlined text-[18px] text-[#F06B72]">error</span>
+                <span>Planner Error: {aiError}</span>
+              </div>
+              <button
+                onClick={() => { setShowCopilotDrawer(false); setAiError(null); }}
+                className="text-slate-400 hover:text-white cursor-pointer"
+              >
+                <span className="material-symbols-outlined text-[18px]">close</span>
+              </button>
+            </div>
+          )}
 
           {/* AI COPILOT PROPOSAL MODAL / DRAWER */}
           {showCopilotDrawer && proposal && (

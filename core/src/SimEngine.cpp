@@ -171,4 +171,20 @@ void SimEngine::failSensors(uint32_t droneId) {
     }
 }
 
+void SimEngine::clearAllFaults() {
+    for (auto& agent : m_agents) {
+        agent->clearFaults();
+    }
+    m_collidingPairs.clear();
+}
+
+void SimEngine::setAgentWaypoint(uint32_t droneId, const Vec3& waypoint) {
+    for (auto& agent : m_agents) {
+        if (agent->getState().id == droneId) {
+            agent->setWaypoint(waypoint);
+            break;
+        }
+    }
+}
+
 } // namespace hive

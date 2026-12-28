@@ -20,8 +20,15 @@ import { EventsLogsView } from './components/views/EventsLogsView';
 import { SettingsView } from './components/views/SettingsView';
 import { simulationEngine } from './simulation/engine';
 import { hiveBridgeClient } from './transport/hiveBridgeClient';
-import { BridgeConnectionStatus, BridgeDataMode } from './types/protocol';
+import { BridgeCommandName, BridgeConnectionStatus, BridgeDataMode } from './types/protocol';
 import { SCENARIO_CATALOG } from './simulation/scenarios';
+
+const TOPOLOGY_TO_BRIDGE: Record<string, string> = {
+  'Hexagonal Lattice': 'HEXAGONAL_LATTICE',
+  'Linear Perimeter': 'LINEAR_PERIMETER',
+  'Concentric Vortex': 'CONCENTRIC_VORTEX',
+  'Column Tactical': 'COLUMN_TACTICAL'
+};
 import {
   DroneState,
   InjectedFault,
@@ -136,25 +143,56 @@ export default function App() {
   const handleUpdateControls = useCallback((updates: Partial<SimulationControlState>) => {
     setControls((prev) => {
       const next = { ...prev, ...updates };
+      const isLive = simulationEngine.dataMode === 'LIVE';
       if (updates.isRunning !== undefined) {
-        if (simulationEngine.dataMode === 'LIVE') {
-          void hiveBridgeClient.sendCommand(updates.isRunning ? 'play' : 'pause', {});
+        if (isLive) {
+          void hiveBridgeClient.sendCommand(updates.isRunning ? 'play' : 'pause', {}).then((res) => {
+            showToast(res.status === 'accepted'
+              ? `Bridge ${updates.isRunning ? 'resumed' : 'paused'} simulation.`
+              : `Rejected: ${res.error?.message || res.error?.code}`);
+          });
         } else {
           simulationEngine.isRunning = updates.isRunning;
         }
       }
       if (updates.timeDilation !== undefined) {
-        simulationEngine.timeDilation = updates.timeDilation;
+        if (isLive) {
+          const multiplier = Math.max(0.25, Math.min(5.0, updates.timeDilation));
+          void hiveBridgeClient.sendCommand('set_speed', { multiplier }).then((res) => {
+            showToast(res.status === 'accepted'
+              ? `Simulation speed set to ${multiplier}x.`
+              : `Rejected: ${res.error?.message || res.error?.code}`);
+          });
+        } else {
+          simulationEngine.timeDilation = updates.timeDilation;
+        }
       }
-      if (updates.topology !== undefined && simulationEngine.dataMode !== 'LIVE') {
-        simulationEngine.setFormationTopology(updates.topology);
+      if (updates.topology !== undefined) {
+        if (isLive) {
+          const formation = TOPOLOGY_TO_BRIDGE[updates.topology] || 'HEXAGONAL_LATTICE';
+          void hiveBridgeClient.sendCommand('set_formation', { formation }).then((res) => {
+            showToast(res.status === 'accepted'
+              ? `Formation updated to ${formation}.`
+              : `Rejected: ${res.error?.message || res.error?.code}`);
+          });
+        } else {
+          simulationEngine.setFormationTopology(updates.topology);
+        }
       }
-      if (updates.activeScenarioId !== undefined && simulationEngine.dataMode !== 'LIVE') {
-        simulationEngine.initScenario(updates.activeScenarioId);
+      if (updates.activeScenarioId !== undefined) {
+        if (isLive) {
+          void hiveBridgeClient.sendCommand('select_scenario', { scenarioId: updates.activeScenarioId }).then((res) => {
+            showToast(res.status === 'accepted'
+              ? `C++ scenario switched to ${updates.activeScenarioId}.`
+              : `Rejected: ${res.error?.message || res.error?.code}`);
+          });
+        } else {
+          simulationEngine.initScenario(updates.activeScenarioId);
+        }
       }
       return next;
     });
-  }, []);
+  }, [showToast]);
 
   const handleSelectDrone = useCallback((id: number | null) => {
     setControls((prev) => ({
@@ -172,64 +210,79 @@ export default function App() {
     setActiveTab('overview');
   }, []);
 
-  // Proposal execution (routes through validated C++ bridge in LIVE mode)
+  // Proposal execution (unified protocol v1 command boundary)
   const handleExecuteProposal = useCallback(
-    (proposal: MissionProposal) => {
-      if (simulationEngine.dataMode === 'LIVE') {
-        if (proposal.tool === 'hive_cmd_spawn_drones') {
-          const count = Math.max(1, Math.min(250, Number(proposal.parameters.count) || 16));
-          void hiveBridgeClient.sendCommand('spawn_drones', { count }).then((res) => {
-            showToast(res.status === 'accepted'
-              ? `Bridge accepted spawn_drones (${count})`
-              : `Rejected: ${res.error?.message || res.error?.code}`);
-          });
-          return;
-        }
-        if (proposal.tool === 'hive_cmd_kill_leader') {
-          void hiveBridgeClient.sendCommand('kill_leader', {}).then((res) => {
-            showToast(res.status === 'accepted'
-              ? 'Bridge accepted kill_leader'
-              : `Rejected: ${res.error?.message || res.error?.code}`);
-          });
-          return;
-        }
-        if (proposal.tool === 'hive_cmd_inject_fault' && proposal.parameters.fault_type === 'motor_degrade') {
-          const droneId = proposal.parameters.target_drone_id;
-          void hiveBridgeClient.sendCommand('fail_motor', droneId ? { droneId } : {}).then((res) => {
-            showToast(res.status === 'accepted'
-              ? 'Bridge accepted fail_motor'
-              : `Rejected: ${res.error?.message || res.error?.code}`);
-          });
-          return;
-        }
-        showToast(`Tool "${proposal.tool}" is not yet supported by C++ bridge v1.`);
+    async (proposal: MissionProposal) => {
+      const cmdName = proposal.command || proposal.tool;
+      if (proposal.readOnly || cmdName === 'none' || cmdName === 'explain_status') {
+        showToast(proposal.summary);
         return;
       }
 
-      showToast(`[MOCK] Mission Proposal Applied: ${proposal.tool}`);
+      if (simulationEngine.dataMode === 'LIVE') {
+        const res = await hiveBridgeClient.sendCommand(cmdName as BridgeCommandName, proposal.parameters || {});
+        if (res.status === 'accepted') {
+          showToast(`Bridge accepted ${cmdName} (${res.requestId})`);
+        } else {
+          showToast(`Bridge rejected ${cmdName}: ${res.error?.message || res.error?.code || 'ERROR'}`);
+        }
+        return;
+      }
 
-      if (proposal.tool === 'hive_cmd_spawn_drones') {
-        const count = proposal.parameters.count || 16;
+      // Explicit MOCK fallback using unified v1 tool names
+      if (cmdName === 'spawn_drones') {
+        const count = Math.max(1, Math.min(250, Number(proposal.parameters.count) || 16));
         simulationEngine.spawnDrones(count);
-        showToast(`Dispatched ${count} reserve quadcopters into active flight envelope.`);
-      } else if (proposal.tool === 'hive_cmd_set_formation') {
-        const topo = proposal.parameters.topology;
-        if (topo) {
-          simulationEngine.setFormationTopology(topo);
-          setControls((prev) => ({ ...prev, topology: topo }));
-          showToast(`Swarm flocking formation restructured to ${topo}.`);
+        showToast(`[MOCK] Spawned ${count} drones.`);
+      } else if (cmdName === 'reset') {
+        const count = Math.max(1, Math.min(250, Number(proposal.parameters.count) || drones.length));
+        simulationEngine.initDrones(count);
+        showToast(`[MOCK] Reset swarm to ${count} drones.`);
+      } else if (cmdName === 'play' || cmdName === 'resume') {
+        simulationEngine.isRunning = true;
+        setControls((prev) => ({ ...prev, isRunning: true }));
+        showToast('[MOCK] Simulation resumed.');
+      } else if (cmdName === 'pause') {
+        simulationEngine.isRunning = false;
+        setControls((prev) => ({ ...prev, isRunning: false }));
+        showToast('[MOCK] Simulation paused.');
+      } else if (cmdName === 'set_formation') {
+        const rev: Record<string, SimulationControlState['topology']> = {
+          HEXAGONAL_LATTICE: 'Hexagonal Lattice',
+          LINEAR_PERIMETER: 'Linear Perimeter',
+          CONCENTRIC_VORTEX: 'Concentric Vortex',
+          COLUMN_TACTICAL: 'Column Tactical'
+        };
+        const topo = rev[proposal.parameters.formation] || 'Hexagonal Lattice';
+        simulationEngine.setFormationTopology(topo);
+        setControls((prev) => ({ ...prev, topology: topo }));
+        showToast(`[MOCK] Formation set to ${topo}.`);
+      } else if (cmdName === 'select_scenario') {
+        const sid = proposal.parameters.scenarioId as ScenarioId;
+        if (sid && SCENARIO_CATALOG[sid]) {
+          simulationEngine.initScenario(sid);
+          setControls((prev) => ({ ...prev, activeScenarioId: sid }));
+          showToast(`[MOCK] Scenario switched to ${sid}.`);
         }
-      } else if (proposal.tool === 'hive_cmd_inject_fault') {
-        if (proposal.parameters.fault_type === 'LEADER_FAILURE') {
-          simulationEngine.injectLeaderFailure();
-        } else if (proposal.parameters.fault_type === 'NETWORK_LATENCY') {
-          simulationEngine.injectNetworkLatency(proposal.parameters.latency_ms || 120, proposal.parameters.packet_drop || 5.0);
-        }
-      } else if (proposal.tool === 'hive_cmd_configure_mission') {
-        if (proposal.parameters.drone_count && proposal.parameters.drone_count !== drones.length) {
-          simulationEngine.initDrones(proposal.parameters.drone_count);
-        }
-        showToast(`Strategic mission directives configured for ${proposal.parameters.scenario || 'Grid-07'}.`);
+      } else if (cmdName === 'kill_leader') {
+        simulationEngine.injectLeaderFailure();
+        showToast('[MOCK] Injected kill_leader.');
+      } else if (cmdName === 'inject_network_fault') {
+        simulationEngine.injectNetworkLatency(
+          Number(proposal.parameters.latencyMs ?? 120),
+          Number(proposal.parameters.packetLossPercent ?? 4.8)
+        );
+        showToast('[MOCK] Injected network fault.');
+      } else if (cmdName === 'clear_faults') {
+        simulationEngine.clearAllFaults();
+        showToast('[MOCK] Cleared all faults.');
+      } else if (cmdName === 'set_speed') {
+        const m = Number(proposal.parameters.multiplier) || 1.0;
+        simulationEngine.timeDilation = m;
+        setControls((prev) => ({ ...prev, timeDilation: m }));
+        showToast(`[MOCK] Speed set to ${m}x.`);
+      } else {
+        showToast(`[MOCK] Applied ${cmdName}.`);
       }
 
       setEvents([...simulationEngine.events]);
@@ -302,6 +355,28 @@ export default function App() {
 
         {/* Content Container (Offset dynamically: ml-16 when collapsed, ml-64 when expanded) */}
         <main className={`flex-1 ${isSidebarCollapsed ? 'ml-14' : 'ml-56'} flex flex-col overflow-hidden relative transition-all duration-300 ease-out`}>
+          {/* Prominent MOCK / STALE / DISCONNECTED Data-Mode Banner */}
+          {dataMode !== 'LIVE' && (
+            <div className="px-4 py-1 bg-[#f59e0b]/10 border-b border-[#f59e0b]/30 text-[#fbbf24] font-mono text-[10px] flex items-center justify-between flex-shrink-0 z-30">
+              <span>
+                <strong>MOCK MODE</strong> — Local browser fallback simulation (C++ bridge {connectionStatus} at <code>{hiveBridgeClient.getUrl()}</code>). Do not treat as live engine telemetry.
+              </span>
+              <button
+                onClick={() => hiveBridgeClient.connect()}
+                className="px-2 py-0.5 rounded border border-[#f59e0b]/40 hover:bg-[#f59e0b]/20 text-[9px] font-bold cursor-pointer"
+              >
+                RECONNECT
+              </button>
+            </div>
+          )}
+          {dataMode === 'LIVE' && connectionStatus === 'stale' && (
+            <div className="px-4 py-1 bg-[#ef4444]/15 border-b border-[#ef4444]/40 text-[#fca5a5] font-mono text-[10px] flex items-center justify-between flex-shrink-0 z-30">
+              <span>
+                <strong>STALE TELEMETRY</strong> — No C++ snapshot received in &gt;2s from <code>{hiveBridgeClient.getUrl()}</code>.
+              </span>
+            </div>
+          )}
+
           {/* TAB: OVERVIEW */}
           {activeTab === 'overview' && (
             <div className="relative w-full h-full overflow-hidden flex">
@@ -386,14 +461,13 @@ export default function App() {
             <ScenariosView
               currentScenario={activeScenarioConfig}
               onSelectScenario={(scen: ScenarioConfig) => {
-                simulationEngine.initScenario(scen.id);
                 handleUpdateControls({ activeScenarioId: scen.id });
-                showToast(`Loaded scenario: ${scen.name}`);
+                if (simulationEngine.dataMode !== 'LIVE') {
+                  showToast(`[MOCK] Loaded scenario: ${scen.name}`);
+                }
               }}
               onSpawnSwarm={(count: number) => {
-                simulationEngine.initDrones(count);
-                handleUpdateControls({ targetDroneCount: count });
-                showToast(`Swarm re-initialized with ${count} units.`);
+                handleSpawnSwarm(count);
               }}
               droneCount={drones.length}
             />
@@ -417,6 +491,7 @@ export default function App() {
           {activeTab === 'fault-injection' && (
             <FaultInjectionView
               activeFaults={activeFaults}
+              dataMode={dataMode}
               onRefresh={() => {
                 setActiveFaults([...simulationEngine.activeFaults]);
                 setEvents([...simulationEngine.events]);
@@ -426,27 +501,34 @@ export default function App() {
 
           {/* TAB: LLM MISSION CONTROL */}
           {activeTab === 'llm-control' && (
-            <LlmControlView onExecuteProposal={handleExecuteProposal} />
+            <LlmControlView
+              metrics={metrics}
+              activeScenarioId={controls.activeScenarioId}
+              dataMode={dataMode}
+              onExecuteProposal={handleExecuteProposal}
+            />
           )}
 
           {/* TAB: REPLAY */}
           {activeTab === 'replay' && (
             <ReplayView
               metrics={metrics}
+              dataMode={dataMode}
               onExitToLive={() => {
                 setActiveTab('overview');
-                showToast('Returned to Live 60Hz Telemetry Stream.');
+                showToast(dataMode === 'LIVE' ? 'Returned to Live C++ Telemetry Stream.' : 'Returned to Overview (MOCK mode).');
               }}
             />
           )}
 
           {/* TAB: METRICS & ANALYTICS */}
-          {activeTab === 'metrics' && <MetricsView metrics={metrics} />}
+          {activeTab === 'metrics' && <MetricsView metrics={metrics} dataMode={dataMode} />}
 
           {/* TAB: EVENTS & AUDIT LOGS */}
           {activeTab === 'events-and-logs' && (
             <EventsLogsView
               events={events}
+              dataMode={dataMode}
               onClearEvents={() => {
                 simulationEngine.events = [];
                 setEvents([]);

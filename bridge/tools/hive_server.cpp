@@ -2,8 +2,10 @@
 #include "hive/Environment.hpp"
 #include "hive/HiveBridge.hpp"
 #include "hive/HiveProtocol.hpp"
+#include "hive/Replay.hpp"
 #include "hive/SimEngine.hpp"
 #include <nlohmann/json.hpp>
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cmath>
@@ -36,12 +38,74 @@ std::string utcNowIso() {
     return oss.str();
 }
 
+Environment buildEnvironmentForScenario(const std::string& scenarioId) {
+    WorldBounds bounds;
+    if (scenarioId == "IND-TF3") {
+        bounds = {-500.0, 500.0, -500.0, 500.0, 0.0, 220.0};
+    } else if (scenarioId == "VAL-B9") {
+        bounds = {-600.0, 600.0, -600.0, 600.0, 0.0, 350.0};
+    } else if (scenarioId == "MAR-16") {
+        bounds = {-700.0, 700.0, -700.0, 700.0, 0.0, 280.0};
+    } else if (scenarioId == "BENCH-01") {
+        bounds = {-500.0, 500.0, -500.0, 500.0, 0.0, 200.0};
+    } else {
+        bounds = {-500.0, 500.0, -500.0, 500.0, 0.0, 250.0};
+    }
+    Environment env(bounds);
+    if (scenarioId == "GRID-07") {
+        env.addObstacle({Vec3{80.0, 80.0, 40.0}, 20.0});
+        env.addObstacle({Vec3{-90.0, 70.0, 45.0}, 18.0});
+        env.addObstacle({Vec3{60.0, -100.0, 35.0}, 22.0});
+        env.addObstacle({Vec3{-80.0, -80.0, 50.0}, 16.0});
+    } else if (scenarioId == "IND-TF3") {
+        env.addObstacle({Vec3{100.0, 0.0, 20.0}, 24.0});
+        env.addObstacle({Vec3{-100.0, 0.0, 20.0}, 24.0});
+    } else if (scenarioId == "VAL-B9") {
+        env.addObstacle({Vec3{0.0, 140.0, 80.0}, 45.0});
+        env.addObstacle({Vec3{-160.0, -110.0, 70.0}, 40.0});
+    } else if (scenarioId == "MAR-16") {
+        env.addObstacle({Vec3{120.0, 120.0, 50.0}, 12.0});
+        env.addObstacle({Vec3{-120.0, -120.0, 50.0}, 12.0});
+    }
+    return env;
+}
+
+Vec3 formationWaypointForIndex(const std::string& formation, int index, int total, double spacing) {
+    constexpr double kTwoPi = 6.283185307179586;
+    if (formation == "LINEAR_PERIMETER") {
+        double x = (index - total / 2.0) * spacing;
+        return Vec3{x, 0.0, 28.0};
+    }
+    if (formation == "CONCENTRIC_VORTEX") {
+        double ring = 1.0 + std::floor(index / 8.0);
+        double angle = (static_cast<double>(index % 8) / 8.0) * kTwoPi;
+        double r = ring * spacing * 2.0;
+        return Vec3{std::cos(angle) * r, std::sin(angle) * r, 26.0 + ring * 2.0};
+    }
+    if (formation == "COLUMN_TACTICAL") {
+        int col = index % 4;
+        int row = index / 4;
+        return Vec3{(col - 1.5) * spacing, (row - 4.0) * spacing, 26.0};
+    }
+    // HEXAGONAL_LATTICE (default)
+    double angle = (static_cast<double>(index) / std::max(1, total)) * kTwoPi;
+    double r = spacing * 2.5 + ((index % 5) * spacing * 0.8);
+    return Vec3{std::cos(angle) * r, std::sin(angle) * r, 26.0 + ((index % 3) * 3.0)};
+}
+
 struct ServerState {
     bool isRunning = true;
     bool isPaused = false;
     uint64_t tick = 0;
     double timestamp = 0.0;
     std::string scenarioId = "GRID-07";
+    std::string formation = "HEXAGONAL_LATTICE";
+    double formationSpacing = 14.0;
+    double speedMultiplier = 1.0;
+    BridgeNetworkFault networkFault;
+    std::shared_ptr<ReplayRecorder> recorder = std::make_shared<ReplayRecorder>();
+    bool isRecording = true;
+
     uint32_t nextDroneId = 1;
     uint64_t nextEventId = 1;
     uint64_t nextFaultId = 1;
@@ -59,7 +123,7 @@ struct ServerState {
         ev.nodeId = nodeId;
         ev.message = msg;
         events.insert(events.begin(), std::move(ev));
-        if (events.size() > 50) {
+        if (events.size() > 80) {
             events.pop_back();
         }
     }
@@ -80,6 +144,15 @@ struct ServerState {
     }
 };
 
+void applyFormationWaypoints(SimEngine& engine, const ServerState& state) {
+    const auto& agents = engine.getAgents();
+    const int total = static_cast<int>(agents.size());
+    for (int i = 0; i < total; ++i) {
+        Vec3 wp = formationWaypointForIndex(state.formation, i, total, state.formationSpacing);
+        engine.setAgentWaypoint(agents[i]->getState().id, wp);
+    }
+}
+
 void spawnInitialSwarm(SimEngine& engine, ServerState& state, int count) {
     constexpr double kTwoPi = 6.283185307179586;
     for (int i = 0; i < count; ++i) {
@@ -88,9 +161,9 @@ void spawnInitialSwarm(SimEngine& engine, ServerState& state, int count) {
         double radius = 35.0 + ((i * 19) % 120);
         double x = std::cos(angle) * radius;
         double y = std::sin(angle) * radius;
-        double z = 20.0 + ((i * 3) % 14);
+        double z = (state.scenarioId == "VAL-B9" ? 55.0 : 20.0) + ((i * 3) % 14);
         auto agent = std::make_unique<DroneAgent>(id, Vec3{x, y, z});
-        agent->setWaypoint(Vec3{std::cos(angle + 0.5) * 90.0, std::sin(angle + 0.5) * 90.0, 26.0});
+        agent->setWaypoint(formationWaypointForIndex(state.formation, i, count, state.formationSpacing));
         engine.addAgent(std::move(agent));
     }
 }
@@ -117,6 +190,16 @@ BridgeSnapshot buildSnapshot(const SimEngine& engine, const ServerState& state) 
     snap.simulationTimeSeconds = state.timestamp;
     snap.status = !state.isRunning ? "stopped" : (state.isPaused ? "paused" : "running");
     snap.scenarioId = state.scenarioId;
+    snap.formation = state.formation;
+    snap.speedMultiplier = state.speedMultiplier;
+    snap.networkFault = state.networkFault;
+    snap.replay.recording = state.isRecording;
+    if (state.recorder) {
+        snap.replay.frameCount = state.recorder->getFrames().size();
+        if (snap.replay.frameCount > 0) {
+            snap.replay.latestTick = state.recorder->getFrames().back().tick;
+        }
+    }
     snap.metrics = engine.getMetrics();
     snap.events = state.events;
     snap.faults = state.faults;
@@ -129,7 +212,7 @@ BridgeSnapshot buildSnapshot(const SimEngine& engine, const ServerState& state) 
     return snap;
 }
 
-CommandResult processCommand(std::shared_ptr<SimEngine>& engine, const Environment& env,
+CommandResult processCommand(std::shared_ptr<SimEngine>& engine, Environment& env,
                              ServerState& state, const ControlCommand& cmd, bool& sendImmediateSnapshot) {
     nlohmann::json payload = nlohmann::json::object();
     if (!cmd.payload.empty()) {
@@ -142,12 +225,14 @@ CommandResult processCommand(std::shared_ptr<SimEngine>& engine, const Environme
     if (cmd.command == "play" || cmd.command == "resume") {
         state.isPaused = false;
         state.pushEvent("INFO", "SIM-CORE", "HOST-DAEMON", "Simulation resumed via command " + cmd.requestId);
+        sendImmediateSnapshot = true;
         return CommandResult::accept(cmd.requestId, cmd.command);
     }
 
     if (cmd.command == "pause") {
         state.isPaused = true;
         state.pushEvent("INFO", "SIM-CORE", "HOST-DAEMON", "Simulation paused via command " + cmd.requestId);
+        sendImmediateSnapshot = true;
         return CommandResult::accept(cmd.requestId, cmd.command);
     }
 
@@ -162,16 +247,49 @@ CommandResult processCommand(std::shared_ptr<SimEngine>& engine, const Environme
         return CommandResult::accept(cmd.requestId, cmd.command);
     }
 
+    if (cmd.command == "set_speed") {
+        state.speedMultiplier = payload["multiplier"].get<double>();
+        state.pushEvent("INFO", "SIM-CORE", "HOST-DAEMON", "Simulation speed multiplier set to " + std::to_string(state.speedMultiplier) + "x");
+        sendImmediateSnapshot = true;
+        return CommandResult::accept(cmd.requestId, cmd.command);
+    }
+
+    if (cmd.command == "select_scenario") {
+        state.scenarioId = payload["scenarioId"].get<std::string>();
+        env = buildEnvironmentForScenario(state.scenarioId);
+        engine->setEnvironment(env);
+        applyFormationWaypoints(*engine, state);
+        state.pushEvent("INFO", "SIM-CORE", "HOST-DAEMON", "Scenario switched to " + state.scenarioId + " (" + std::to_string(env.getObstacles().size()) + " obstacle hulls).");
+        sendImmediateSnapshot = true;
+        return CommandResult::accept(cmd.requestId, cmd.command);
+    }
+
+    if (cmd.command == "set_formation") {
+        state.formation = payload["formation"].get<std::string>();
+        if (payload.contains("spacing")) {
+            state.formationSpacing = payload["spacing"].get<double>();
+        }
+        applyFormationWaypoints(*engine, state);
+        state.pushEvent("INFO", "SIM-CORE", "HOST-DAEMON", "Formation updated to " + state.formation + " (spacing " + std::to_string(static_cast<int>(state.formationSpacing)) + "m).");
+        sendImmediateSnapshot = true;
+        return CommandResult::accept(cmd.requestId, cmd.command);
+    }
+
     if (cmd.command == "reset") {
         int count = payload.contains("count")
             ? payload["count"].get<int>()
             : static_cast<int>(engine->getAgents().size());
         if (count < 1) count = 16;
         engine = std::make_shared<SimEngine>(env);
+        if (state.isRecording && state.recorder) {
+            state.recorder->clear();
+            engine->setReplayRecorder(state.recorder);
+        }
         state.tick = 0;
         state.timestamp = 0.0;
         state.nextDroneId = 1;
         state.faults.clear();
+        state.networkFault = {};
         state.isPaused = false;
         spawnInitialSwarm(*engine, state, count);
         state.pushEvent("INFO", "SIM-CORE", "HOST-DAEMON", "Simulation reset with " + std::to_string(count) + " drones.");
@@ -182,6 +300,7 @@ CommandResult processCommand(std::shared_ptr<SimEngine>& engine, const Environme
     if (cmd.command == "spawn_drones" || cmd.command == "spawn_drone") {
         int count = payload.contains("count") ? payload["count"].get<int>() : 1;
         spawnInitialSwarm(*engine, state, count);
+        applyFormationWaypoints(*engine, state);
         state.pushEvent("INFO", "SIM-CORE", "HOST-DAEMON", "Spawned " + std::to_string(count) + " drone(s).");
         sendImmediateSnapshot = true;
         return CommandResult::accept(cmd.requestId, cmd.command);
@@ -258,6 +377,47 @@ CommandResult processCommand(std::shared_ptr<SimEngine>& engine, const Environme
         return CommandResult::accept(cmd.requestId, cmd.command);
     }
 
+    if (cmd.command == "inject_network_fault") {
+        if (payload.contains("packetLossPercent")) {
+            state.networkFault.packetLossPercent = payload["packetLossPercent"].get<double>();
+        }
+        if (payload.contains("latencyMs")) {
+            state.networkFault.latencyMs = payload["latencyMs"].get<double>();
+        }
+        std::ostringstream desc;
+        desc << "+" << state.networkFault.latencyMs << "ms / " << state.networkFault.packetLossPercent << "% loss";
+        state.pushFault("Network", "Swarm Mesh", desc.str());
+        state.pushEvent("WARN", "MESH-UDP", "FLEET-ALL", "Network fault profile configured: " + desc.str());
+        sendImmediateSnapshot = true;
+        return CommandResult::accept(cmd.requestId, cmd.command);
+    }
+
+    if (cmd.command == "clear_faults") {
+        engine->clearAllFaults();
+        state.faults.clear();
+        state.networkFault = {};
+        state.pushEvent("INFO", "SIM-CORE", "HOST-DAEMON", "All active faults cleared and drones restored.");
+        sendImmediateSnapshot = true;
+        return CommandResult::accept(cmd.requestId, cmd.command);
+    }
+
+    if (cmd.command == "replay_start") {
+        state.isRecording = true;
+        if (!state.recorder) state.recorder = std::make_shared<ReplayRecorder>();
+        engine->setReplayRecorder(state.recorder);
+        state.pushEvent("INFO", "SIM-CORE", "REPLAY-REC", "Replay recording enabled.");
+        sendImmediateSnapshot = true;
+        return CommandResult::accept(cmd.requestId, cmd.command);
+    }
+
+    if (cmd.command == "replay_stop") {
+        state.isRecording = false;
+        engine->setReplayRecorder(nullptr);
+        state.pushEvent("INFO", "SIM-CORE", "REPLAY-REC", "Replay recording paused.");
+        sendImmediateSnapshot = true;
+        return CommandResult::accept(cmd.requestId, cmd.command);
+    }
+
     return CommandResult::reject(cmd.requestId, cmd.command, "UNKNOWN_COMMAND", "unhandled command");
 }
 
@@ -276,10 +436,11 @@ int main(int argc, char** argv) {
     std::signal(SIGINT, signalHandler);
     std::signal(SIGTERM, signalHandler);
 
-    Environment env;
-    auto engine = std::make_shared<SimEngine>(env);
-
     ServerState state;
+    Environment env = buildEnvironmentForScenario(state.scenarioId);
+    auto engine = std::make_shared<SimEngine>(env);
+    engine->setReplayRecorder(state.recorder);
+
     spawnInitialSwarm(*engine, state, initialDrones);
     state.pushEvent("INFO", "SIM-CORE", "HOST-DAEMON", "HIVE authoritative bridge initialized with " + std::to_string(initialDrones) + " drones.");
 
@@ -290,7 +451,7 @@ int main(int argc, char** argv) {
               << "  WebSocket: ws://localhost:" << port << WS_ROUTE << "\n"
               << "  Health:    http://localhost:" << port << "/health\n";
 
-    constexpr double kSimDt = 0.02;         // 50 Hz fixed simulation timestep
+    constexpr double kBaseSimDt = 0.02;         // 50 Hz fixed simulation timestep
     constexpr auto kBroadcastInterval = std::chrono::milliseconds(50); // ~20 Hz snapshots
     auto lastBroadcast = std::chrono::steady_clock::now() - kBroadcastInterval;
 
@@ -306,9 +467,10 @@ int main(int argc, char** argv) {
         }
 
         if (!state.isPaused) {
-            engine->tick(kSimDt);
+            const double scaledDt = kBaseSimDt * state.speedMultiplier;
+            engine->tick(scaledDt);
             state.tick++;
-            state.timestamp += kSimDt;
+            state.timestamp += scaledDt;
         }
 
         auto now = std::chrono::steady_clock::now();

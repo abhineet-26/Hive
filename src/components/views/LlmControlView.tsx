@@ -1,104 +1,88 @@
 import React, { useState } from 'react';
-import { MissionProposal } from '../../types/simulation';
+import { MissionProposal, SwarmMetrics } from '../../types/simulation';
+import { BridgeDataMode } from '../../types/protocol';
 import { simulationEngine } from '../../simulation/engine';
 
 interface LlmControlViewProps {
-  onExecuteProposal: (proposal: MissionProposal) => void;
+  metrics?: SwarmMetrics;
+  activeScenarioId?: string;
+  dataMode?: BridgeDataMode;
+  onExecuteProposal: (proposal: MissionProposal) => Promise<void> | void;
 }
 
-export const LlmControlView: React.FC<LlmControlViewProps> = ({ onExecuteProposal }) => {
+export const LlmControlView: React.FC<LlmControlViewProps> = ({
+  metrics,
+  activeScenarioId = 'GRID-07',
+  dataMode = 'MOCK',
+  onExecuteProposal
+}) => {
   const [operatorPrompt, setOperatorPrompt] = useState(
-    'Deploy 30 drones in the urban search zone and prioritize the northern perimeter. Monitor battery levels and report formation stability.'
+    'Spawn 12 drones in the current scenario and switch formation to column 16m.'
   );
   const [useThinking, setUseThinking] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [plannerError, setPlannerError] = useState<string | null>(null);
 
-  const [activeProposal, setActiveProposal] = useState<MissionProposal | null>({
-    tool: 'hive_cmd_configure_mission',
-    parameters: {
-      scenario: 'Urban Search & Rescue (Grid-07)',
-      drone_count: 30,
-      target_sector: 'SECTOR_NORTH_BRAVO',
-      formation_type: 'HEXAGONAL_SEARCH_LATTICE',
-      battery_safety_floor: 0.20,
-      timeout_seconds: 300
-    },
-    confidence: 0.96,
-    summary: 'Interpret request: Swarm deployment of 30 agents to Urban Search Zone with Northern priority sector assignment.',
-    auditChecks: [
-      'Spawns 30 quadcopters in Grid-07. Active airborne count will elevate to 64.',
-      'Authoritative distributed election picks lowest agent ID (DRONE-01) as Primary Cluster Coordinator.',
-      'C++ Fixed-timestep collision avoidance solver verifies zero clearance violations along initial launch trajectories.'
-    ],
-    requiresOperatorConfirmation: true,
-    requestId: 'ACT-9042',
-    status: 'AWAITING_AUTHORIZATION'
-  });
-
-  const [auditLogJson, setAuditLogJson] = useState(`// WebSocket Inbound Frame (Proposal Generated)
-{
-  "id": "req-20261023-8821",
-  "timestamp_utc": "${new Date().toISOString()}",
-  "agent_model": "gemini-3.8-flash",
-  "status": "AWAITING_HUMAN_APPROVAL",
-  "proposal": {
-    "tool": "hive_cmd_configure_mission",
-    "parameters": {
-      "scenario": "GRID_07_URBAN_RESCUE",
-      "drone_count": 30,
-      "target_sector": "SECTOR_NORTH_BRAVO",
-      "formation_type": "HEXAGONAL_SEARCH_LATTICE",
-      "battery_safety_floor": 0.20,
-      "timeout_seconds": 300
-    },
-    "sha256_hash": "0f2a63d901ff4c4e1...c4e1"
-  }
-}`);
+  // Start cleanly empty — never fabricate an initial proposal or fake audit hash
+  const [activeProposal, setActiveProposal] = useState<MissionProposal | null>(null);
+  const [auditLogJson, setAuditLogJson] = useState<string>(
+    '// Submit a natural-language prompt to generate a validated protocol v1 proposal.\n// No synthetic or placeholder audit records are pre-populated.'
+  );
 
   const handleSubmitPrompt = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
     if (!operatorPrompt.trim()) return;
 
     setIsSubmitting(true);
+    setPlannerError(null);
     try {
       const res = await fetch('/api/mission-planner', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           prompt: operatorPrompt,
+          activeScenario: activeScenarioId,
+          droneCount: simulationEngine.drones.length,
+          status: simulationEngine.isRunning ? 'running' : 'paused',
+          metrics,
           useThinking
         })
       });
       const data = await res.json();
-      if (data && data.proposal) {
-        const prop = {
-          ...data.proposal,
-          requestId: data.requestId || 'ACT-9042',
-          source: data.source,
-          status: 'AWAITING_AUTHORIZATION' as const
-        };
-        setActiveProposal(prop);
+      if (!res.ok || !data.success || !data.proposal) {
+        setActiveProposal(null);
+        setPlannerError(data?.error?.message || `Planner rejected request (HTTP ${res.status})`);
+        setAuditLogJson(`// Proposal Rejected (${new Date().toISOString()})\n${JSON.stringify(data, null, 2)}`);
+        return;
+      }
 
-        setAuditLogJson(`// Inbound Frame Generated at ${new Date().toISOString()}
+      const prop: MissionProposal = {
+        ...data.proposal,
+        requestId: data.requestId,
+        source: data.source,
+        status: data.proposal.readOnly ? 'COMMITTED' : 'AWAITING_AUTHORIZATION'
+      };
+      setActiveProposal(prop);
+      setAuditLogJson(`// Proposal Generated at ${data.rawTimestamp || new Date().toISOString()}
 {
-  "id": "${data.requestId}",
-  "agent_model": "${data.source || 'gemini-3.8-flash'}",
-  "status": "AWAITING_HUMAN_APPROVAL",
+  "requestId": "${data.requestId}",
+  "source": "${data.source}",
+  "mode": "${dataMode}",
   "proposal": ${JSON.stringify(prop, null, 2)}
 }`);
-      }
-    } catch (err) {
-      console.error('LLM Planner call failed:', err);
+    } catch (err: any) {
+      setPlannerError(err?.message || 'LLM Planner request failed');
     } finally {
       setIsSubmitting(false);
     }
   };
 
-  const handleApprove = () => {
+  const handleApprove = async () => {
     if (!activeProposal) return;
-    onExecuteProposal(activeProposal);
+    setActiveProposal({ ...activeProposal, status: 'EXECUTING' });
+    await onExecuteProposal(activeProposal);
     setActiveProposal({ ...activeProposal, status: 'COMMITTED' });
-    setAuditLogJson((prev) => `${prev}\n\n// Execution Envelope (Operator Committed)\n// Status: 200 OK | Bridge: Dispatched via ws://127.0.0.1:9002/ws`);
+    setAuditLogJson((prev) => `${prev}\n\n// Dispatched via ${dataMode === 'LIVE' ? 'ws://localhost:9002/ws (protocol v1)' : 'local MOCK simulation engine'} at ${new Date().toISOString()}`);
   };
 
   const handleReject = () => {
@@ -127,9 +111,16 @@ export const LlmControlView: React.FC<LlmControlViewProps> = ({ onExecuteProposa
           </div>
           <div className="h-6 w-px bg-[#2A384A]"></div>
           <div className="flex flex-col text-right">
-            <span className="text-[#9BAABD]">VALIDATION ENGINE</span>
-            <span className="text-[#51dea3] font-bold">C++ BRIDGE OK</span>
+            <span className="text-[#9BAABD]">BRIDGE TARGET</span>
+            <span className={`font-bold ${dataMode === 'LIVE' ? 'text-[#51dea3]' : 'text-[#f59e0b]'}`}>
+              {dataMode === 'LIVE' ? 'LIVE C++ (/ws)' : 'MOCK FALLBACK'}
+            </span>
           </div>
+          {plannerError && (
+            <div className="text-[#F06B72] font-mono text-[10px] max-w-xs truncate" title={plannerError}>
+              ERR: {plannerError}
+            </div>
+          )}
         </div>
       </div>
 

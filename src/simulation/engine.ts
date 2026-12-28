@@ -35,7 +35,17 @@ function mapCppBehaviorState(
 export class HiveSimulationEngine {
   public dataMode: BridgeDataMode = 'MOCK';
   public connectionStatus: BridgeConnectionStatus = 'disconnected';
+  public replayStatus: { recording: boolean; frameCount: number; latestTick: number } = {
+    recording: true,
+    frameCount: 0,
+    latestTick: 0
+  };
+  public networkFault: { latencyMs: number; packetLossPercent: number } = {
+    latencyMs: 0,
+    packetLossPercent: 0
+  };
   private liveMetrics: SwarmMetrics | null = null;
+  private lastRecordedLiveTick = -1;
   public drones: DroneState[] = [];
   public obstacles: ObstacleObject[] = [];
   public events: SimEvent[] = [];
@@ -743,6 +753,26 @@ export class HiveSimulationEngine {
     this.tickCount = snapshot.simulationTick;
     this.simTimeSeconds = snapshot.simulationTimeSeconds;
     this.isRunning = snapshot.status === 'running';
+    if (typeof snapshot.speedMultiplier === 'number') {
+      this.timeDilation = snapshot.speedMultiplier;
+    }
+    if (snapshot.networkFault) {
+      this.networkFault = { ...snapshot.networkFault };
+    }
+    if (snapshot.replay) {
+      this.replayStatus = { ...snapshot.replay };
+    }
+    if (snapshot.formation) {
+      const formMap: Record<string, FormationTopology> = {
+        HEXAGONAL_LATTICE: 'Hexagonal Lattice',
+        LINEAR_PERIMETER: 'Linear Perimeter',
+        CONCENTRIC_VORTEX: 'Concentric Vortex',
+        COLUMN_TACTICAL: 'Column Tactical'
+      };
+      if (formMap[snapshot.formation]) {
+        this.topology = formMap[snapshot.formation];
+      }
+    }
 
     if (snapshot.scenarioId && snapshot.scenarioId !== this.activeScenarioId && SCENARIO_CATALOG[snapshot.scenarioId]) {
       this.activeScenarioId = snapshot.scenarioId;
@@ -837,13 +867,18 @@ export class HiveSimulationEngine {
       avgBattery: Math.round(m.averageBattery * 10) / 10,
       avgVelocity: Math.round(avgVel * 10) / 10,
       avgAltitude: Math.round(avgAlt * 10) / 10,
-      packetLossRate: m.packetLoss,
-      p2pJitterMs: 0,
+      packetLossRate: snapshot.networkFault?.packetLossPercent ?? m.packetLoss,
+      p2pJitterMs: snapshot.networkFault?.latencyMs ?? 0,
       swarmCommRateMsgSec: m.messages,
       tickDurationMs: Math.round(m.averageTickDurationMs * 100) / 100,
       leaderReelections: m.leaderChanges,
       currentLeaderId: this.currentLeaderId
     };
+
+    if (this.tickCount - this.lastRecordedLiveTick >= 5 || this.lastRecordedLiveTick < 0) {
+      this.lastRecordedLiveTick = this.tickCount;
+      this.recordReplaySnapshot();
+    }
 
     this.notify();
   }

@@ -439,8 +439,8 @@ export const ThreeCanvas: React.FC<ThreeCanvasProps> = ({
 
       const currentControls = controlsRef.current;
 
-      // Check if scenario changed via controls or engine
-      if (currentControls.activeScenarioId && currentControls.activeScenarioId !== simulationEngine.activeScenarioId) {
+      // Check if scenario changed via controls or engine (only in MOCK mode; LIVE follows authoritative C++ snapshots)
+      if (simulationEngine.dataMode !== 'LIVE' && currentControls.activeScenarioId && currentControls.activeScenarioId !== simulationEngine.activeScenarioId) {
         simulationEngine.initScenario(currentControls.activeScenarioId);
       }
 

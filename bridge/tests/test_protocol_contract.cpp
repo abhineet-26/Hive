@@ -174,3 +174,75 @@ TEST(ProtocolContractTest, SerializesCommandResultAcceptedAndRejected) {
     EXPECT_EQ(errJson["error"]["code"], "OUT_OF_RANGE");
     EXPECT_EQ(errJson["error"]["message"], "too many");
 }
+
+TEST(ProtocolContractTest, ValidatesScenarioFormationSpeedAndNetworkCommands) {
+    auto scenOk = hive::protocol::parseAndValidateCommand(R"({
+        "version": 1, "type": "control_command", "requestId": "s1",
+        "command": "select_scenario", "payload": { "scenarioId": "VAL-B9" }
+    })");
+    EXPECT_TRUE(scenOk.ok);
+
+    auto scenBad = hive::protocol::parseAndValidateCommand(R"({
+        "version": 1, "type": "control_command", "requestId": "s2",
+        "command": "select_scenario", "payload": { "scenarioId": "UNKNOWN-99" }
+    })");
+    EXPECT_FALSE(scenBad.ok);
+    EXPECT_EQ(scenBad.errorResult.error->code, "OUT_OF_RANGE");
+
+    auto fmtOk = hive::protocol::parseAndValidateCommand(R"({
+        "version": 1, "type": "control_command", "requestId": "f1",
+        "command": "set_formation", "payload": { "formation": "CONCENTRIC_VORTEX", "spacing": 16 }
+    })");
+    EXPECT_TRUE(fmtOk.ok);
+
+    auto fmtBad = hive::protocol::parseAndValidateCommand(R"({
+        "version": 1, "type": "control_command", "requestId": "f2",
+        "command": "set_formation", "payload": { "formation": "CONCENTRIC_VORTEX", "spacing": 500 }
+    })");
+    EXPECT_FALSE(fmtBad.ok);
+    EXPECT_EQ(fmtBad.errorResult.error->code, "OUT_OF_RANGE");
+
+    auto spdOk = hive::protocol::parseAndValidateCommand(R"({
+        "version": 1, "type": "control_command", "requestId": "sp1",
+        "command": "set_speed", "payload": { "multiplier": 2.0 }
+    })");
+    EXPECT_TRUE(spdOk.ok);
+
+    auto netBad = hive::protocol::parseAndValidateCommand(R"({
+        "version": 1, "type": "control_command", "requestId": "n1",
+        "command": "inject_network_fault", "payload": { "packetLossPercent": 150, "latencyMs": 100 }
+    })");
+    EXPECT_FALSE(netBad.ok);
+    EXPECT_EQ(netBad.errorResult.error->code, "OUT_OF_RANGE");
+
+    auto clrOk = hive::protocol::parseAndValidateCommand(R"({
+        "version": 1, "type": "control_command", "requestId": "c1",
+        "command": "clear_faults", "payload": {}
+    })");
+    EXPECT_TRUE(clrOk.ok);
+
+    auto repOk = hive::protocol::parseAndValidateCommand(R"({
+        "version": 1, "type": "control_command", "requestId": "rp1",
+        "command": "replay_start", "payload": {}
+    })");
+    EXPECT_TRUE(repOk.ok);
+}
+
+TEST(ProtocolContractTest, SnapshotIncludesExtendedBridgeMetadata) {
+    hive::BridgeSnapshot snap;
+    snap.simulationTick = 10;
+    snap.simulationTimeSeconds = 0.2;
+    snap.formation = "COLUMN_TACTICAL";
+    snap.speedMultiplier = 2.0;
+    snap.networkFault = { 120.0, 5.5 };
+    snap.replay = { true, 10, 10 };
+
+    std::string raw = hive::protocol::serializeSnapshot(snap);
+    auto doc = json::parse(raw);
+    EXPECT_EQ(doc["formation"], "COLUMN_TACTICAL");
+    EXPECT_EQ(doc["speedMultiplier"], 2.0);
+    EXPECT_EQ(doc["networkFault"]["latencyMs"], 120.0);
+    EXPECT_EQ(doc["networkFault"]["packetLossPercent"], 5.5);
+    EXPECT_TRUE(doc["replay"]["recording"].get<bool>());
+    EXPECT_EQ(doc["replay"]["frameCount"], 10u);
+}

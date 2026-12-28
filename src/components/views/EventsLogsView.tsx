@@ -1,13 +1,16 @@
 import React, { useState } from 'react';
 import { SimEvent } from '../../types/simulation';
+import { BridgeDataMode } from '../../types/protocol';
 
 interface EventsLogsViewProps {
   events: SimEvent[];
+  dataMode?: BridgeDataMode;
   onClearEvents: () => void;
 }
 
 export const EventsLogsView: React.FC<EventsLogsViewProps> = ({
   events,
+  dataMode = 'MOCK',
   onClearEvents
 }) => {
   const [selectedSeverity, setSelectedSeverity] = useState<string>('ALL');
@@ -62,8 +65,12 @@ export const EventsLogsView: React.FC<EventsLogsViewProps> = ({
             <h1 className="text-xl font-bold font-mono tracking-tight text-white uppercase">
               Decentralized Audit Log & Telemetry Streams
             </h1>
-            <span className="px-2 py-0.5 rounded text-[10px] font-mono font-semibold bg-[#51dea3]/10 text-[#51dea3] border border-[#51dea3]/30">
-              BUFFER: {events.length} / 500
+            <span className={`px-2 py-0.5 rounded text-[10px] font-mono font-semibold border ${
+              dataMode === 'LIVE'
+                ? 'bg-[#51dea3]/10 text-[#51dea3] border-[#51dea3]/30'
+                : 'bg-[#f59e0b]/10 text-[#f59e0b] border-[#f59e0b]/30'
+            }`}>
+              {dataMode === 'LIVE' ? 'LIVE C++' : 'MOCK'} | BUFFER: {events.length} / 500
             </span>
           </div>
           <p className="text-xs font-mono text-[#9BAABD] mt-1">

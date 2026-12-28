@@ -125,15 +125,17 @@ export interface InjectedFault {
 
 export interface MissionProposal {
   tool: string;
+  command?: string;
   parameters: Record<string, any>;
   confidence: number;
   summary: string;
   auditChecks: string[];
   requiresOperatorConfirmation: boolean;
+  readOnly?: boolean;
   rawTimestamp?: string;
   requestId?: string;
   source?: string;
-  status?: 'AWAITING_AUTHORIZATION' | 'EXECUTING' | 'COMMITTED' | 'DISCARDED';
+  status?: 'AWAITING_AUTHORIZATION' | 'EXECUTING' | 'COMMITTED' | 'REJECTED' | 'DISCARDED';
 }
 
 export interface SimulationControlState {

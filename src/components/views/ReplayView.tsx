@@ -1,249 +1,258 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { SwarmMetrics } from '../../types/simulation';
+import { BridgeDataMode } from '../../types/protocol';
+import { simulationEngine } from '../../simulation/engine';
+import { hiveBridgeClient } from '../../transport/hiveBridgeClient';
 
 interface ReplayViewProps {
   metrics: SwarmMetrics;
+  dataMode?: BridgeDataMode;
   onExitToLive: () => void;
 }
 
-export const ReplayView: React.FC<ReplayViewProps> = ({ metrics, onExitToLive }) => {
-  const [isPlaying, setIsPlaying] = useState(true);
-  const [scrubberTick, setScrubberTick] = useState(10452);
+export const ReplayView: React.FC<ReplayViewProps> = ({
+  metrics,
+  dataMode = 'MOCK',
+  onExitToLive
+}) => {
+  const [frames, setFrames] = useState(() => [...simulationEngine.replayFrames]);
+  const [isPlaying, setIsPlaying] = useState(false);
+  const [frameIndex, setFrameIndex] = useState(0);
   const [playbackSpeed, setPlaybackSpeed] = useState(1.0);
-  const [selectedCam, setSelectedCam] = useState<'FREE' | 'LDR1' | 'LDR2' | 'TOP'>('LDR2');
+  const [recorderMsg, setRecorderMsg] = useState<string | null>(null);
 
-  const maxTicks = 14580;
-  const simSeconds = (scrubberTick / 20).toFixed(1);
+  // Sync available recorded snapshot frames from simulationEngine
+  useEffect(() => {
+    const timer = setInterval(() => {
+      setFrames([...simulationEngine.replayFrames]);
+    }, 500);
+    return () => clearInterval(timer);
+  }, []);
+
+  // Local snapshot playback loop (does NOT mutate authoritative engine state)
+  useEffect(() => {
+    if (!isPlaying || frames.length === 0) return;
+    const intervalMs = Math.max(50, Math.round(250 / playbackSpeed));
+    const timer = setInterval(() => {
+      setFrameIndex((prev) => {
+        if (prev + 1 >= frames.length) {
+          setIsPlaying(false);
+          return prev;
+        }
+        return prev + 1;
+      });
+    }, intervalMs);
+    return () => clearInterval(timer);
+  }, [isPlaying, playbackSpeed, frames.length]);
+
+  const safeIndex = frames.length > 0 ? Math.min(frameIndex, frames.length - 1) : 0;
+  const activeFrame = frames[safeIndex] || null;
+  const cppReplay = simulationEngine.replayStatus;
+
+  const handleToggleCppRecording = async () => {
+    if (dataMode !== 'LIVE') {
+      setRecorderMsg('Connect to the C++ bridge to control server-side ReplayRecorder.');
+      return;
+    }
+    const cmd = cppReplay.recording ? 'replay_stop' : 'replay_start';
+    const res = await hiveBridgeClient.sendCommand(cmd, {});
+    setRecorderMsg(
+      res.status === 'accepted'
+        ? `Bridge ${res.command} accepted (${res.requestId}).`
+        : `Rejected: ${res.error?.message || res.error?.code}`
+    );
+  };
+
+  const handleExportJson = () => {
+    const payload = {
+      type: 'recorded_snapshot_playback',
+      deterministicResimulation: false,
+      dataMode,
+      scenarioId: simulationEngine.activeScenarioId,
+      frameCount: frames.length,
+      frames
+    };
+    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `hive_replay_${simulationEngine.activeScenarioId.toLowerCase()}.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
 
   return (
     <div className="flex flex-col w-full h-[calc(100vh-3.5rem)] overflow-y-auto bg-[#0e141c] text-[#EAF1F8] p-4 gap-3 select-none">
       {/* Header Bar */}
       <div className="p-3 bg-[#151F2D] rounded border border-[#2A384A] flex flex-col md:flex-row md:items-center justify-between gap-3 shadow-md">
-        <div className="flex items-center gap-2.5">
+        <div className="flex items-center gap-2.5 flex-wrap">
           <span className="font-mono text-[9px] text-[#F5B84B] bg-[#F5B84B]/15 px-2 py-0.5 rounded border border-[#F5B84B]/40 font-bold flex items-center gap-1">
             <span className="w-1.5 h-1.5 rounded-full bg-[#F5B84B]"></span>
-            HISTORICAL REPLAY MODE
+            RECORDED SNAPSHOT PLAYBACK ({dataMode})
           </span>
           <span className="font-mono text-[12px] text-[#EAF1F8] font-semibold">
-            Run #14: Urban Search & Rescue (Grid-07) <span className="text-[#9BAABD]">/ HIVE-REC v2.1</span>
+            {simulationEngine.activeScenarioId} — {frames.length} buffered frames
           </span>
+          {dataMode === 'LIVE' && (
+            <span className="font-mono text-[10px] text-[#51dea3]">
+              C++ Recorder: {cppReplay.recording ? 'RECORDING' : 'PAUSED'} ({cppReplay.frameCount} frames)
+            </span>
+          )}
         </div>
 
         <div className="flex items-center gap-2">
-          <button className="px-2.5 py-1 bg-[#101925] border border-[#2A384A] text-[#9BAABD] hover:text-[#EAF1F8] rounded font-mono text-[10px] flex items-center gap-1">
+          {dataMode === 'LIVE' && (
+            <button
+              onClick={handleToggleCppRecording}
+              className="px-2.5 py-1 bg-[#101925] border border-[#2A384A] text-[#51dea3] hover:border-[#51dea3]/40 rounded font-mono text-[10px] cursor-pointer"
+            >
+              {cppReplay.recording ? 'Stop C++ Rec' : 'Start C++ Rec'}
+            </button>
+          )}
+          <button
+            onClick={handleExportJson}
+            disabled={frames.length === 0}
+            className="px-2.5 py-1 bg-[#101925] border border-[#2A384A] text-[#9BAABD] hover:text-[#EAF1F8] disabled:opacity-40 rounded font-mono text-[10px] flex items-center gap-1 cursor-pointer"
+          >
             <span className="material-symbols-outlined text-[14px]">file_download</span>
             Export JSON
           </button>
           <button
             onClick={onExitToLive}
-            className="px-3 py-1 bg-[#45b9f4] text-[#00344b] rounded font-mono text-[10px] font-bold hover:brightness-110 flex items-center gap-1"
+            className="px-3 py-1 bg-[#45b9f4] text-[#00344b] rounded font-mono text-[10px] font-bold hover:brightness-110 flex items-center gap-1 cursor-pointer"
           >
             <span className="material-symbols-outlined text-[14px]">exit_to_app</span>
-            Exit to Live
+            Return to Overview
           </button>
         </div>
       </div>
 
+      {/* Explicit Replay Disclaimer (HIVE_RULES.md §13) */}
+      <div className="px-3 py-1.5 bg-[#101925] border border-[#2A384A] rounded font-mono text-[10px] text-[#9BAABD]">
+        Note: This view performs <strong>recorded snapshot playback</strong> from buffered {dataMode === 'LIVE' ? 'C++ engine snapshots' : 'MOCK browser ticks'} — it does not execute deterministic C++ re-simulation.
+        {recorderMsg && <span className="ml-2 text-[#8ad2ff]">{recorderMsg}</span>}
+      </div>
+
       {/* Scrubber Timeline Controls */}
       <div className="p-3 bg-[#151F2D] rounded border border-[#2A384A] flex flex-col gap-2.5">
-        <div className="flex items-center justify-between">
+        <div className="flex items-center justify-between flex-wrap gap-2">
           <div className="flex items-center gap-2">
             <button
               onClick={() => setIsPlaying(!isPlaying)}
-              className="px-3 py-1 rounded bg-[#45b9f4] text-[#00344b] font-mono text-[11px] font-bold flex items-center gap-1"
+              disabled={frames.length === 0}
+              className="px-3 py-1 rounded bg-[#45b9f4] text-[#00344b] disabled:opacity-40 font-mono text-[11px] font-bold flex items-center gap-1 cursor-pointer"
             >
               <span className="material-symbols-outlined text-[14px]">
                 {isPlaying ? 'pause' : 'play_arrow'}
               </span>
-              {isPlaying ? 'PAUSE' : 'PLAYING'}
+              {isPlaying ? 'PAUSE' : 'PLAY'}
             </button>
-
-            <div className="flex items-center gap-1 font-mono text-[9px]">
-              {[0.25, 0.5, 1.0, 2.0, 5.0, 10.0].map((spd) => (
-                <button
-                  key={spd}
-                  onClick={() => setPlaybackSpeed(spd)}
-                  className={`px-1.5 py-0.5 rounded ${
-                    playbackSpeed === spd ? 'bg-[#1B2838] text-[#8ad2ff] font-bold border border-[#8ad2ff]/40' : 'text-[#9BAABD]'
-                  }`}
-                >
-                  {spd}x
-                </button>
-              ))}
-            </div>
-          </div>
-
-          <div className="font-mono text-[11px]">
-            <span className="text-[#8ad2ff] font-bold">T+{simSeconds}s</span>
-            <span className="text-[#9BAABD]"> / T+24:18.0 | FRAME TICK #{scrubberTick} / {maxTicks}</span>
-          </div>
-        </div>
-
-        {/* Visual Timeline Track with Event Markers */}
-        <div className="flex flex-col gap-1">
-          <div className="relative w-full h-8 bg-[#101925] rounded border border-[#2A384A] overflow-hidden flex items-center">
-            {/* Timeline phase blocks */}
-            <div className="h-full bg-[#51dea3]/10" style={{ width: '35%' }}></div>
-            <div className="h-full bg-[#F5B84B]/10" style={{ width: '25%' }}></div>
-            <div className="h-full bg-[#8ad2ff]/10" style={{ width: '40%' }}></div>
-
-            {/* Event Markers on timeline */}
-            <div className="absolute left-[38%] top-1 bottom-1 w-1 bg-[#F06B72] rounded" title="Leader Dropout (T+08:40)"></div>
-            <div className="absolute left-[42%] top-1 bottom-1 w-1 bg-[#51dea3] rounded" title="Re-election (T+08:41)"></div>
-            <div className="absolute left-[28%] top-1 bottom-1 w-1 bg-[#F5B84B] rounded" title="Network Jitter (T+07:00)"></div>
-            <div className="absolute left-[16%] top-1 bottom-1 w-1 bg-[#d2c1ff] rounded" title="LLM Directive (T+04:15)"></div>
-
-            {/* Scrubber Playhead Thumb */}
-            <div
-              className="absolute top-0 bottom-0 w-1 bg-[#8ad2ff] z-20 pointer-events-none"
-              style={{ left: `${(scrubberTick / maxTicks) * 100}%` }}
+            <button
+              onClick={() => { setIsPlaying(false); setFrameIndex(0); }}
+              disabled={frames.length === 0}
+              className="px-2 py-1 rounded bg-[#101925] border border-[#2A384A] text-[#9BAABD] hover:text-white font-mono text-[10px] cursor-pointer"
             >
-              <div className="w-2.5 h-2.5 bg-[#8ad2ff] rounded-full -ml-[3px] -mt-0.5 shadow"></div>
-            </div>
+              |&lt; Start
+            </button>
+            <button
+              onClick={() => { setIsPlaying(false); setFrameIndex(Math.max(0, frames.length - 1)); }}
+              disabled={frames.length === 0}
+              className="px-2 py-1 rounded bg-[#101925] border border-[#2A384A] text-[#9BAABD] hover:text-white font-mono text-[10px] cursor-pointer"
+            >
+              Latest &gt;|
+            </button>
           </div>
 
-          <input
-            type="range"
-            min="0"
-            max={maxTicks}
-            value={scrubberTick}
-            onChange={(e) => setScrubberTick(parseInt(e.target.value))}
-            className="w-full accent-[#8ad2ff] bg-[#101925] h-1.5 rounded cursor-pointer -mt-1 z-30"
-          />
-
-          <div className="flex justify-between font-mono text-[8px] text-[#9BAABD]">
-            <span>00:00.0 (LAUNCH)</span>
-            <span>08:00.0</span>
-            <span className="text-[#8ad2ff] font-bold">08:42.6 [PLAYHEAD]</span>
-            <span>16:00.0</span>
-            <span>24:18.0</span>
+          <div className="flex items-center gap-2 font-mono text-[10px]">
+            <span className="text-[#9BAABD]">SPEED</span>
+            {[0.5, 1.0, 2.0, 4.0].map((s) => (
+              <button
+                key={s}
+                onClick={() => setPlaybackSpeed(s)}
+                className={`px-2 py-0.5 rounded border cursor-pointer ${
+                  playbackSpeed === s
+                    ? 'bg-[#1B2838] text-[#8ad2ff] border-[#8ad2ff]/40 font-bold'
+                    : 'bg-[#101925] text-[#9BAABD] border-[#2A384A]'
+                }`}
+              >
+                {s}x
+              </button>
+            ))}
           </div>
+        </div>
+
+        <input
+          type="range"
+          min={0}
+          max={Math.max(0, frames.length - 1)}
+          value={safeIndex}
+          onChange={(e) => {
+            setIsPlaying(false);
+            setFrameIndex(Number(e.target.value));
+          }}
+          disabled={frames.length === 0}
+          className="w-full accent-[#45b9f4]"
+        />
+
+        <div className="flex items-center justify-between font-mono text-[10px] text-[#9BAABD]">
+          <span>
+            Frame {frames.length > 0 ? safeIndex + 1 : 0} / {frames.length}
+          </span>
+          <span>
+            Tick #{activeFrame?.tick ?? '—'} | t={activeFrame ? activeFrame.simTime.toFixed(2) : '—'}s
+          </span>
         </div>
       </div>
 
-      {/* Main 2-Column Split: Spatial Replay & Event Log */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-3 flex-1 min-h-0">
-        {/* Left: Spatial Replay Visualization (7 cols) */}
-        <div className="lg:col-span-7 bg-[#151F2D] rounded border border-[#2A384A] p-3 flex flex-col justify-between gap-3">
-          <div className="flex items-center justify-between pb-1 border-b border-[#2A384A]">
-            <div className="flex items-center gap-1.5 font-mono text-[10px] text-[#F06B72]">
-              <span className="w-1.5 h-1.5 rounded-full bg-[#F06B72]"></span>
-              <span>FAULT REPLAY EVENT ACTIVE</span>
-            </div>
-
-            <div className="flex items-center gap-1 font-mono text-[9px]">
-              {(['FREE', 'LDR1', 'LDR2', 'TOP'] as const).map((cam) => (
-                <button
-                  key={cam}
-                  onClick={() => setSelectedCam(cam)}
-                  className={`px-2 py-0.5 rounded ${
-                    selectedCam === cam ? 'bg-[#1B2838] text-[#8ad2ff] font-bold' : 'text-[#9BAABD]'
-                  }`}
-                >
-                  {cam === 'LDR1' ? 'FOLLOW #01 (LOST)' : cam === 'LDR2' ? 'FOLLOW #02 (NEW)' : cam}
-                </button>
-              ))}
-            </div>
+      {/* Selected Frame Telemetry */}
+      {activeFrame ? (
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+          <div className="p-3 bg-[#151F2D] rounded border border-[#2A384A] font-mono">
+            <div className="text-[9px] text-[#9BAABD]">RECORDED LEADER</div>
+            <div className="text-[20px] font-bold text-[#8ad2ff] mt-1">#{activeFrame.leaderId}</div>
+          </div>
+          <div className="p-3 bg-[#151F2D] rounded border border-[#2A384A] font-mono">
+            <div className="text-[9px] text-[#9BAABD]">RECORDED DRONES</div>
+            <div className="text-[20px] font-bold text-[#51dea3] mt-1">{activeFrame.drones.length}</div>
+          </div>
+          <div className="p-3 bg-[#151F2D] rounded border border-[#2A384A] font-mono">
+            <div className="text-[9px] text-[#9BAABD]">RECORDED AVG BATTERY</div>
+            <div className="text-[20px] font-bold text-[#EAF1F8] mt-1">{activeFrame.metrics.avgBattery}%</div>
           </div>
 
-          {/* Spatial Replay Canvas Simulation Diagram */}
-          <div className="w-full h-56 bg-[#101925] rounded border border-[#2A384A] relative flex items-center justify-center overflow-hidden">
-            <svg className="w-full h-full" viewBox="0 0 400 200">
-              {/* Drone #01 dropout path (red) */}
-              <path d="M 120 70 Q 150 110 180 150" fill="none" stroke="#F06B72" strokeWidth="2" strokeDasharray="3 3" />
-              <circle cx="180" cy="150" r="5" fill="#F06B72" />
-              <text x="190" y="153" fill="#F06B72" fontSize="9" fontFamily="JetBrains Mono">DROPOUT: DRONE #01 (ALT 38.2m STALL)</text>
-
-              {/* Drone #02 promoted path (green) */}
-              <path d="M 160 50 Q 200 40 240 60" fill="none" stroke="#51dea3" strokeWidth="2.5" />
-              <circle cx="240" cy="60" r="6" fill="#51dea3" />
-              <circle cx="240" cy="60" r="10" fill="none" stroke="#51dea3" strokeWidth="1" strokeDasharray="2 2" />
-              <text x="255" y="63" fill="#51dea3" fontSize="9" fontWeight="bold" fontFamily="JetBrains Mono">PROMOTED LEADER: DRONE #02</text>
-            </svg>
-
-            <div className="absolute top-2 left-2 font-mono text-[9px] text-[#9BAABD] bg-[#151F2D]/90 p-1.5 rounded border border-[#2A384A]">
-              <div>SWARM COHESION: <strong className="text-[#F5B84B]">91.4% (-6.2%)</strong></div>
-              <div>MIN SEP DIST: <strong className="text-[#51dea3]">10.4m</strong></div>
-            </div>
-          </div>
-
-          <div className="grid grid-cols-3 gap-3 font-mono text-[9px] pt-2 border-t border-[#2A384A]">
-            <div>
-              <span className="text-[#9BAABD] block">LEADER HEARTBEAT LOSS:</span>
-              <span className="text-[#F06B72] font-bold">T+08:40.000</span>
-            </div>
-            <div>
-              <span className="text-[#9BAABD] block">QUORUM REACHED AT:</span>
-              <span className="text-[#51dea3] font-bold">T+08:41.140 (1,140ms)</span>
-            </div>
-            <div>
-              <span className="text-[#9BAABD] block">LATTICE DRIFT:</span>
-              <span className="text-[#8ad2ff] font-bold">1.82m max drift</span>
-            </div>
+          <div className="md:col-span-3 p-3 bg-[#151F2D] rounded border border-[#2A384A] font-mono text-[11px] overflow-x-auto">
+            <div className="text-[10px] text-[#9BAABD] mb-2">FRAME DRONE SAMPLE (FIRST 12)</div>
+            <table className="w-full text-left border-collapse">
+              <thead>
+                <tr className="text-[#9BAABD] border-b border-[#2A384A]">
+                  <th className="py-1 pr-3">ID</th>
+                  <th className="py-1 pr-3">ROLE</th>
+                  <th className="py-1 pr-3">STATE</th>
+                  <th className="py-1 pr-3">POS (m)</th>
+                  <th className="py-1 pr-3">BATTERY</th>
+                </tr>
+              </thead>
+              <tbody>
+                {activeFrame.drones.slice(0, 12).map((d) => (
+                  <tr key={d.id} className="border-b border-[#2A384A]/50">
+                    <td className="py-1 pr-3 text-[#8ad2ff]">#{d.id}</td>
+                    <td className="py-1 pr-3">{d.role}</td>
+                    <td className="py-1 pr-3">{d.state}</td>
+                    <td className="py-1 pr-3">
+                      ({d.pos.x.toFixed(1)}, {d.pos.y.toFixed(1)}, {d.pos.z.toFixed(1)})
+                    </td>
+                    <td className="py-1 pr-3">{d.battery.toFixed(1)}%</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
           </div>
         </div>
-
-        {/* Right: Time-Synced Event Audit List (5 cols) */}
-        <div className="lg:col-span-5 bg-[#151F2D] rounded border border-[#2A384A] p-3 flex flex-col gap-2">
-          <div className="flex items-center justify-between pb-1 border-b border-[#2A384A]">
-            <span className="font-mono text-[11px] font-bold text-[#EAF1F8] flex items-center gap-1.5">
-              <span className="material-symbols-outlined text-[16px] text-[#8ad2ff]">event_repeat</span>
-              Time-Synced Event Audit
-            </span>
-            <span className="font-mono text-[9px] text-[#9BAABD]">14 EVENTS LOGGED</span>
-          </div>
-
-          <div className="flex flex-col gap-2 overflow-y-auto max-h-80 font-mono text-[10px]">
-            <div className="p-2 bg-[#F06B72]/10 rounded border border-[#F06B72]/40 flex flex-col gap-1">
-              <div className="flex justify-between font-bold text-[#F06B72]">
-                <span>CATASTROPHIC LEADER DROPOUT</span>
-                <span>T+08:40.2</span>
-              </div>
-              <p className="font-sans text-[11px] text-[#EAF1F8] leading-tight">
-                Simulated Chaos Injected: Drone #01 power cut. Heartbeat severed across 63 child nodes. Triggered emergency Raft Arbitration term #48.
-              </p>
-              <div className="flex justify-between text-[9px] text-[#9BAABD] pt-0.5">
-                <span>AFFECTED: <strong className="text-[#F06B72]">DRONE #01</strong></span>
-                <span>RECOVERY: <strong className="text-[#51dea3]">1.14s</strong></span>
-              </div>
-            </div>
-
-            <div className="p-2 bg-[#51dea3]/10 rounded border border-[#51dea3]/40 flex flex-col gap-1">
-              <div className="flex justify-between font-bold text-[#51dea3]">
-                <span>ROLE RE-ELECTION COMPLETED</span>
-                <span>T+08:41.4</span>
-              </div>
-              <p className="font-sans text-[11px] text-[#EAF1F8] leading-tight">
-                New root leader assigned to Drone #02 (Lowest Eligible Node ID). Swarm topology reconverged.
-              </p>
-              <div className="flex justify-between text-[9px] text-[#9BAABD] pt-0.5">
-                <span>ROOT: <strong className="text-[#51dea3]">DRONE #02</strong></span>
-                <span>MAX DRIFT: <strong className="text-[#8ad2ff]">1.82m</strong></span>
-              </div>
-            </div>
-
-            <div className="p-2 bg-[#101925] rounded border border-[#2A384A] flex flex-col gap-1">
-              <div className="flex justify-between font-bold text-[#F5B84B]">
-                <span>NETWORK CHAOS INJECTION</span>
-                <span>T+07:00.0</span>
-              </div>
-              <p className="font-sans text-[11px] text-[#9BAABD] leading-tight">
-                Injected +120ms roundtrip multicast jitter with 4.8% UDP packet loss across Sector Alpha.
-              </p>
-            </div>
-
-            <div className="p-2 bg-[#101925] rounded border border-[#2A384A] flex flex-col gap-1">
-              <div className="flex justify-between font-bold text-[#d2c1ff]">
-                <span>LLM DIRECTIVE #ACT-9042</span>
-                <span>T+04:15.8</span>
-              </div>
-              <p className="font-sans text-[11px] text-[#9BAABD] leading-tight">
-                Command: "Spawn 30 reserve drones and dispatch to Sector Bravo canyon for thermal sweep."
-              </p>
-            </div>
-          </div>
+      ) : (
+        <div className="p-6 bg-[#151F2D] rounded border border-[#2A384A] font-mono text-xs text-[#9BAABD]">
+          No replay frames captured yet. Keep the simulation running ({metrics.activeCount} active drones) to populate the snapshot ring buffer.
         </div>
-      </div>
+      )}
     </div>
   );
 };

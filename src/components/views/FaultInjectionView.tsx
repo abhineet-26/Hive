@@ -1,15 +1,18 @@
 import React, { useState } from 'react';
 import { InjectedFault } from '../../types/simulation';
+import { BridgeDataMode } from '../../types/protocol';
 import { simulationEngine } from '../../simulation/engine';
 import { hiveBridgeClient } from '../../transport/hiveBridgeClient';
 
 interface FaultInjectionViewProps {
   activeFaults: InjectedFault[];
+  dataMode?: BridgeDataMode;
   onRefresh: () => void;
 }
 
 export const FaultInjectionView: React.FC<FaultInjectionViewProps> = ({
   activeFaults,
+  dataMode = 'MOCK',
   onRefresh
 }) => {
   const [latencyVal, setLatencyVal] = useState(120);
@@ -18,35 +21,53 @@ export const FaultInjectionView: React.FC<FaultInjectionViewProps> = ({
   const [yawDriftVal, setYawDriftVal] = useState(0);
   const [targetDroneId, setTargetDroneId] = useState(17);
   const [leaderConfirmModal, setLeaderConfirmModal] = useState(false);
+  const [lastResultMsg, setLastResultMsg] = useState<string | null>(null);
 
-  const handleApplyNetworkFault = () => {
+  const handleApplyNetworkFault = async () => {
+    if (dataMode === 'LIVE') {
+      const res = await hiveBridgeClient.sendCommand('inject_network_fault', {
+        latencyMs: latencyVal,
+        packetLossPercent: packetLossVal
+      });
+      setLastResultMsg(res.status === 'accepted' ? `ACCEPTED (${res.requestId}): inject_network_fault` : `REJECTED: ${res.error?.message || res.error?.code}`);
+      onRefresh();
+      return;
+    }
     simulationEngine.injectNetworkLatency(latencyVal, packetLossVal);
+    setLastResultMsg('[MOCK] Applied network fault locally.');
     onRefresh();
   };
 
-  const handleApplyLeaderFailure = () => {
-    if (simulationEngine.dataMode === 'LIVE') {
-      void hiveBridgeClient.sendCommand('kill_leader', {}).then(() => onRefresh());
-      setLeaderConfirmModal(false);
+  const handleApplyLeaderFailure = async () => {
+    setLeaderConfirmModal(false);
+    if (dataMode === 'LIVE') {
+      const res = await hiveBridgeClient.sendCommand('kill_leader', {});
+      setLastResultMsg(res.status === 'accepted' ? `ACCEPTED (${res.requestId}): kill_leader` : `REJECTED: ${res.error?.message || res.error?.code}`);
+      onRefresh();
       return;
     }
     simulationEngine.injectLeaderFailure();
-    setLeaderConfirmModal(false);
+    setLastResultMsg('[MOCK] Injected kill_leader locally.');
     onRefresh();
   };
 
-  const handleApplySensorDegradation = () => {
-    if (simulationEngine.dataMode === 'LIVE') {
-      void hiveBridgeClient.sendCommand('fail_gps', { droneId: targetDroneId }).then(() => onRefresh());
+  const handleApplySensorDegradation = async () => {
+    if (dataMode === 'LIVE') {
+      const res = await hiveBridgeClient.sendCommand('fail_gps', { droneId: targetDroneId });
+      setLastResultMsg(res.status === 'accepted' ? `ACCEPTED (${res.requestId}): fail_gps #${targetDroneId}` : `REJECTED: ${res.error?.message || res.error?.code}`);
+      onRefresh();
       return;
     }
     simulationEngine.injectSensorDegradation(targetDroneId, gpsNoiseVal);
+    setLastResultMsg(`[MOCK] Applied GPS degradation on #${targetDroneId}.`);
     onRefresh();
   };
 
-  const handleApplyActuatorFault = () => {
-    if (simulationEngine.dataMode === 'LIVE') {
-      void hiveBridgeClient.sendCommand('fail_motor', { droneId: targetDroneId }).then(() => onRefresh());
+  const handleApplyActuatorFault = async () => {
+    if (dataMode === 'LIVE') {
+      const res = await hiveBridgeClient.sendCommand('fail_motor', { droneId: targetDroneId });
+      setLastResultMsg(res.status === 'accepted' ? `ACCEPTED (${res.requestId}): fail_motor #${targetDroneId}` : `REJECTED: ${res.error?.message || res.error?.code}`);
+      onRefresh();
       return;
     }
     const drone = simulationEngine.drones.find((d) => d.id === targetDroneId);
@@ -55,12 +76,20 @@ export const FaultInjectionView: React.FC<FaultInjectionViewProps> = ({
       drone.isFaulted = true;
       drone.faultType = 'ROTOR_DEGRADATION_35%';
       simulationEngine.addEvent('WARN', 'SIM-CORE', `#${String(targetDroneId).padStart(2, '0')}-FLWR`, `Single rotor thrust degraded (-35%) on Drone #${targetDroneId}. Aerodynamic torque compensated.`);
+      setLastResultMsg(`[MOCK] Applied motor fault on #${targetDroneId}.`);
       onRefresh();
     }
   };
 
-  const handleClearAll = () => {
+  const handleClearAll = async () => {
+    if (dataMode === 'LIVE') {
+      const res = await hiveBridgeClient.sendCommand('clear_faults', {});
+      setLastResultMsg(res.status === 'accepted' ? `ACCEPTED (${res.requestId}): clear_faults` : `REJECTED: ${res.error?.message || res.error?.code}`);
+      onRefresh();
+      return;
+    }
     simulationEngine.clearAllFaults();
+    setLastResultMsg('[MOCK] Cleared all local faults.');
     onRefresh();
   };
 
@@ -372,7 +401,12 @@ export const FaultInjectionView: React.FC<FaultInjectionViewProps> = ({
               <span className="material-symbols-outlined text-[16px] text-[#51dea3]">query_stats</span>
               Live Recovery Telemetry
             </span>
-            <span className="font-mono text-[9px] text-[#51dea3] font-bold">LIVE 50Hz</span>
+            <span className={`font-mono text-[9px] font-bold ${dataMode === 'LIVE' ? 'text-[#51dea3]' : 'text-[#f59e0b]'}`}>
+              {dataMode === 'LIVE' ? 'LIVE C++ BRIDGE' : 'MOCK MODE'}
+            </span>
+            {lastResultMsg && (
+              <span className="ml-2 font-mono text-[9px] text-[#8ad2ff]">{lastResultMsg}</span>
+            )}
           </div>
 
           <div className="flex flex-col gap-1 font-mono text-[9px]">

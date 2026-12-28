@@ -25,7 +25,14 @@ export type BridgeCommandName =
   | 'fail_motor'
   | 'fail_gps'
   | 'fail_sensors'
-  | 'degrade_battery';
+  | 'degrade_battery'
+  | 'select_scenario'
+  | 'set_formation'
+  | 'set_speed'
+  | 'inject_network_fault'
+  | 'clear_faults'
+  | 'replay_start'
+  | 'replay_stop';
 
 export interface BridgeDroneFaults {
   motorFailed: boolean;
@@ -82,6 +89,17 @@ export interface BridgeFault {
   droneId?: number;
 }
 
+export interface BridgeNetworkFault {
+  latencyMs: number;
+  packetLossPercent: number;
+}
+
+export interface BridgeReplayStatus {
+  recording: boolean;
+  frameCount: number;
+  latestTick: number;
+}
+
 export interface BridgeSnapshot {
   version: typeof PROTOCOL_VERSION;
   type: 'snapshot';
@@ -89,6 +107,10 @@ export interface BridgeSnapshot {
   simulationTimeSeconds: number;
   status: BridgeSimStatus;
   scenarioId: string;
+  formation?: string;
+  speedMultiplier?: number;
+  networkFault?: BridgeNetworkFault;
+  replay?: BridgeReplayStatus;
   drones: BridgeDroneState[];
   metrics: BridgeMetrics;
   events: BridgeEvent[];

@@ -1,31 +1,40 @@
 import React, { useState } from 'react';
 import { SwarmMetrics } from '../../types/simulation';
+import { BridgeDataMode } from '../../types/protocol';
+import { simulationEngine } from '../../simulation/engine';
 
 interface MetricsViewProps {
   metrics: SwarmMetrics;
+  dataMode?: BridgeDataMode;
 }
 
-export const MetricsView: React.FC<MetricsViewProps> = ({ metrics }) => {
+export const MetricsView: React.FC<MetricsViewProps> = ({ metrics, dataMode = 'MOCK' }) => {
   const [timeWindow, setTimeWindow] = useState<'5m' | '15m' | 'full'>('15m');
 
   const handleExportCsv = () => {
-    const csvContent = `data:text/csv;charset=utf-8,Tick,SimTime,Airborne,Coverage,Collisions,AvgBattery,AvgSpeed\n868,14:28.4,64,78.4,0,${metrics.avgBattery},${metrics.avgVelocity}`;
+    const csvContent = `data:text/csv;charset=utf-8,Mode,Tick,SimTimeSeconds,Active,Total,Coverage,Collisions,AvgBattery,AvgSpeed,PacketLoss\n${dataMode},${simulationEngine.tickCount},${simulationEngine.simTimeSeconds.toFixed(2)},${metrics.activeCount},${metrics.totalCount},${metrics.coverageRatio},${metrics.collisionCount},${metrics.avgBattery},${metrics.avgVelocity},${metrics.packetLossRate}`;
     const encodedUri = encodeURI(csvContent);
     const link = document.createElement('a');
     link.setAttribute('href', encodedUri);
-    link.setAttribute('download', 'hive_telemetry_benchmark_run14.csv');
+    link.setAttribute('download', `hive_telemetry_${dataMode.toLowerCase()}.csv`);
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
   };
 
   const handleExportJson = () => {
-    const jsonStr = JSON.stringify(metrics, null, 2);
+    const jsonStr = JSON.stringify({
+      dataMode,
+      tick: simulationEngine.tickCount,
+      simTimeSeconds: simulationEngine.simTimeSeconds,
+      scenarioId: simulationEngine.activeScenarioId,
+      metrics
+    }, null, 2);
     const blob = new Blob([jsonStr], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = 'hive_telemetry_vector_run14.json';
+    a.download = `hive_telemetry_${dataMode.toLowerCase()}.json`;
     a.click();
     URL.revokeObjectURL(url);
   };
@@ -40,13 +49,17 @@ export const MetricsView: React.FC<MetricsViewProps> = ({ metrics }) => {
             <h1 className="font-sans font-bold text-[18px] text-[#EAF1F8] tracking-tight">
               SWARM PERFORMANCE & TELEMETRY ANALYTICS
             </h1>
-            <span className="px-1.5 py-0.5 rounded bg-[#1B2838] text-[#8ad2ff] font-mono text-[9px] font-bold border border-[#8ad2ff]/30">
-              LIVE TELEMETRY ENGINE
+            <span className={`px-1.5 py-0.5 rounded bg-[#1B2838] font-mono text-[9px] font-bold border ${
+              dataMode === 'LIVE'
+                ? 'text-[#51dea3] border-[#51dea3]/30'
+                : 'text-[#f59e0b] border-[#f59e0b]/30'
+            }`}>
+              {dataMode === 'LIVE' ? 'LIVE C++ TELEMETRY' : 'MOCK FALLBACK DATA'}
             </span>
           </div>
           <div className="flex flex-wrap items-center gap-3 font-mono text-[11px] text-[#9BAABD]">
             <span className="bg-[#101925] px-2 py-0.5 rounded border border-[#2A384A] text-[#EAF1F8] font-bold">
-              Run #14 <span className="text-[#9BAABD] font-normal">- Urban Search & Rescue (64 Drones, Fixed dt=50ms)</span>
+              {simulationEngine.activeScenarioId} <span className="text-[#9BAABD] font-normal">— {metrics.totalCount} Drones, Tick #{simulationEngine.tickCount}, t={simulationEngine.simTimeSeconds.toFixed(1)}s</span>
             </span>
             <span>COORDINATE REF: <strong className="text-[#8ad2ff]">WGS84 / ECEF-GRID-07</strong></span>
           </div>

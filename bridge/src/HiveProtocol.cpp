@@ -26,9 +26,30 @@ const std::unordered_set<std::string>& allowedCommands() {
         "fail_motor",
         "fail_gps",
         "fail_sensors",
-        "degrade_battery"
+        "degrade_battery",
+        "select_scenario",
+        "set_formation",
+        "set_speed",
+        "inject_network_fault",
+        "clear_faults",
+        "replay_start",
+        "replay_stop"
     };
     return kCommands;
+}
+
+const std::unordered_set<std::string>& allowedScenarios() {
+    static const std::unordered_set<std::string> kScenarios = {
+        "GRID-07", "IND-TF3", "VAL-B9", "MAR-16", "BENCH-01"
+    };
+    return kScenarios;
+}
+
+const std::unordered_set<std::string>& allowedFormations() {
+    static const std::unordered_set<std::string> kFormations = {
+        "HEXAGONAL_LATTICE", "LINEAR_PERIMETER", "CONCENTRIC_VORTEX", "COLUMN_TACTICAL"
+    };
+    return kFormations;
 }
 
 bool validateOptionalDroneId(const json& payload, std::string& errCode, std::string& errMsg) {
@@ -109,6 +130,94 @@ bool validateCommandPayload(const std::string& cmd, const json& payload,
             errCode = "OUT_OF_RANGE";
             errMsg = "payload.multiplier must be between 0.1 and 50.0";
             return false;
+        }
+        return true;
+    }
+
+    if (cmd == "select_scenario") {
+        if (!payload.contains("scenarioId") || !payload["scenarioId"].is_string()) {
+            errCode = "INVALID_PAYLOAD";
+            errMsg = "select_scenario requires string payload.scenarioId";
+            return false;
+        }
+        const std::string sid = payload["scenarioId"].get<std::string>();
+        if (allowedScenarios().find(sid) == allowedScenarios().end()) {
+            errCode = "OUT_OF_RANGE";
+            errMsg = "unknown scenarioId (allowed: GRID-07, IND-TF3, VAL-B9, MAR-16, BENCH-01)";
+            return false;
+        }
+        return true;
+    }
+
+    if (cmd == "set_formation") {
+        if (!payload.contains("formation") || !payload["formation"].is_string()) {
+            errCode = "INVALID_PAYLOAD";
+            errMsg = "set_formation requires string payload.formation";
+            return false;
+        }
+        const std::string fmt = payload["formation"].get<std::string>();
+        if (allowedFormations().find(fmt) == allowedFormations().end()) {
+            errCode = "OUT_OF_RANGE";
+            errMsg = "unknown formation";
+            return false;
+        }
+        if (payload.contains("spacing")) {
+            if (!payload["spacing"].is_number()) {
+                errCode = "INVALID_PAYLOAD";
+                errMsg = "payload.spacing must be numeric";
+                return false;
+            }
+            double spacing = payload["spacing"].get<double>();
+            if (!std::isfinite(spacing) || spacing < 4.0 || spacing > 40.0) {
+                errCode = "OUT_OF_RANGE";
+                errMsg = "payload.spacing must be between 4 and 40";
+                return false;
+            }
+        }
+        return true;
+    }
+
+    if (cmd == "set_speed") {
+        if (!payload.contains("multiplier") || !payload["multiplier"].is_number()) {
+            errCode = "INVALID_PAYLOAD";
+            errMsg = "set_speed requires numeric payload.multiplier";
+            return false;
+        }
+        double mult = payload["multiplier"].get<double>();
+        if (!std::isfinite(mult) || mult < 0.25 || mult > 5.0) {
+            errCode = "OUT_OF_RANGE";
+            errMsg = "payload.multiplier must be between 0.25 and 5.0";
+            return false;
+        }
+        return true;
+    }
+
+    if (cmd == "inject_network_fault") {
+        if (payload.contains("packetLossPercent")) {
+            if (!payload["packetLossPercent"].is_number()) {
+                errCode = "INVALID_PAYLOAD";
+                errMsg = "payload.packetLossPercent must be numeric";
+                return false;
+            }
+            double loss = payload["packetLossPercent"].get<double>();
+            if (!std::isfinite(loss) || loss < 0.0 || loss > 100.0) {
+                errCode = "OUT_OF_RANGE";
+                errMsg = "payload.packetLossPercent must be between 0 and 100";
+                return false;
+            }
+        }
+        if (payload.contains("latencyMs")) {
+            if (!payload["latencyMs"].is_number()) {
+                errCode = "INVALID_PAYLOAD";
+                errMsg = "payload.latencyMs must be numeric";
+                return false;
+            }
+            double lat = payload["latencyMs"].get<double>();
+            if (!std::isfinite(lat) || lat < 0.0 || lat > 1000.0) {
+                errCode = "OUT_OF_RANGE";
+                errMsg = "payload.latencyMs must be between 0 and 1000";
+                return false;
+            }
         }
         return true;
     }
@@ -215,6 +324,17 @@ std::string serializeSnapshot(const BridgeSnapshot& snapshot) {
     root["simulationTimeSeconds"] = snapshot.simulationTimeSeconds;
     root["status"] = snapshot.status;
     root["scenarioId"] = snapshot.scenarioId;
+    root["formation"] = snapshot.formation;
+    root["speedMultiplier"] = snapshot.speedMultiplier;
+    root["networkFault"] = {
+        { "latencyMs", snapshot.networkFault.latencyMs },
+        { "packetLossPercent", snapshot.networkFault.packetLossPercent }
+    };
+    root["replay"] = {
+        { "recording", snapshot.replay.recording },
+        { "frameCount", snapshot.replay.frameCount },
+        { "latestTick", snapshot.replay.latestTick }
+    };
 
     json dronesArr = json::array();
     for (const auto& state : snapshot.drones) {

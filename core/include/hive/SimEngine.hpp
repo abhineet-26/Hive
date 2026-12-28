@@ -22,6 +22,8 @@ public:
 
     const std::vector<std::unique_ptr<DroneAgent>>& getAgents() const { return m_agents; }
     const Environment& getEnvironment() const { return m_environment; }
+    void setEnvironment(const Environment& env) { m_environment = env; }
+    void setAgentWaypoint(uint32_t droneId, const Vec3& waypoint);
     std::shared_ptr<Metrics> getMetrics() const { return m_metrics; }
     
     // Fault Injection API
@@ -31,9 +33,11 @@ public:
     void degradeBattery(uint32_t droneId, double multiplier);
     void failGPS(uint32_t droneId);
     void failSensors(uint32_t droneId);
+    void clearAllFaults();
     
     // Set a replay recorder to capture states
     void setReplayRecorder(std::shared_ptr<ReplayRecorder> recorder) { m_recorder = recorder; }
+    std::shared_ptr<ReplayRecorder> getReplayRecorder() const { return m_recorder; }
 
 private:
     Environment m_environment;

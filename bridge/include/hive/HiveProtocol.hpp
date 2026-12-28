@@ -75,11 +75,26 @@ struct BridgeFault {
     std::optional<uint32_t> droneId;
 };
 
+struct BridgeNetworkFault {
+    double latencyMs = 0.0;
+    double packetLossPercent = 0.0;
+};
+
+struct BridgeReplayStatus {
+    bool recording = false;
+    size_t frameCount = 0;
+    uint64_t latestTick = 0;
+};
+
 struct BridgeSnapshot {
     uint64_t simulationTick = 0;
     double simulationTimeSeconds = 0.0;
     std::string status = "running";   // "running" | "paused" | "stopped"
     std::string scenarioId = "GRID-07";
+    std::string formation = "HEXAGONAL_LATTICE";
+    double speedMultiplier = 1.0;
+    BridgeNetworkFault networkFault;
+    BridgeReplayStatus replay;
     std::vector<DroneState> drones;
     std::shared_ptr<Metrics> metrics;
     std::vector<BridgeEvent> events;

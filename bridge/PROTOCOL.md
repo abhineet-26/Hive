@@ -20,6 +20,10 @@ Published periodically by `hive_server` (~20 Hz target) with authoritative C++ s
   "simulationTimeSeconds": 60.0,
   "status": "running",
   "scenarioId": "GRID-07",
+  "formation": "HEXAGONAL_LATTICE",
+  "speedMultiplier": 1.0,
+  "networkFault": { "latencyMs": 0.0, "packetLossPercent": 0.0 },
+  "replay": { "recording": true, "frameCount": 120, "latestTick": 1200 },
   "drones": [
     {
       "id": 1,
@@ -105,12 +109,19 @@ Published periodically by `hive_server` (~20 Hz target) with authoritative C++ s
 | `get_status` | `{}` | Triggers immediate snapshot push |
 | `spawn_drones` | `{ count: int 1..250 }` | Add N drones (accepts legacy `spawn_drone` with default `count: 1`) |
 | `remove_drone` | `{ droneId?: uint32 }` | Remove specified drone or last drone |
+| `select_scenario` | `{ scenarioId: "GRID-07" \| "IND-TF3" \| "VAL-B9" \| "MAR-16" \| "BENCH-01" }` | Rebuild C++ `Environment` bounds & obstacles |
+| `set_formation` | `{ formation: "HEXAGONAL_LATTICE" \| "LINEAR_PERIMETER" \| "CONCENTRIC_VORTEX" \| "COLUMN_TACTICAL", spacing?: number 4..40 }` | Update agent formation waypoints |
+| `set_speed` | `{ multiplier: number 0.25..5.0 }` | Scale simulation timestep multiplier |
 | `kill_leader` | `{}` | Kill current leader agent |
 | `kill_drone` | `{ droneId?: uint32 }` | Kill specified drone or last alive drone |
 | `fail_motor` | `{ droneId?: uint32 }` | Trigger motor failure |
 | `fail_gps` | `{ droneId?: uint32 }` | Trigger GPS failure |
 | `fail_sensors` | `{ droneId?: uint32 }` | Trigger sensor failure |
 | `degrade_battery` | `{ droneId?: uint32, multiplier: double 0.1..50.0 }` | Increase/adjust battery drain rate |
+| `inject_network_fault` | `{ packetLossPercent?: 0..100, latencyMs?: 0..1000 }` | Configure swarm network fault profile |
+| `clear_faults` | `{}` | Clear faults & restore agent flags |
+| `replay_start` | `{}` | Enable C++ `ReplayRecorder` |
+| `replay_stop` | `{}` | Pause C++ `ReplayRecorder` |
 
 ## 3. Server → Client: `command_result`
 
