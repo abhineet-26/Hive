@@ -3,6 +3,12 @@ import * as THREE from 'three';
 import { simulationEngine } from '../simulation/engine';
 import { createProceduralDrone, Drone3DComposite } from './DroneModel';
 import {
+  createInstancedDroneLayer,
+  DroneRenderMode,
+  InstancedDroneLayer,
+  resolveDroneRenderMode,
+} from './InstancedDroneLayer';
+import {
   cloneAssetOrFallback,
   disposeAssetPipeline,
   getAssetPipelineStats,
@@ -46,6 +52,8 @@ interface HiveDebugPerfSnapshot {
   cameraPos: [number, number, number];
   cameraTarget: [number, number, number];
   droneCount: number;
+  droneRenderMode: DroneRenderMode;
+  instancedDroneCount: number;
 }
 
 declare global {
@@ -179,6 +187,7 @@ export const ThreeCanvas: React.FC<ThreeCanvasProps> = ({
   const rendererRef = useRef<THREE.WebGLRenderer | null>(null);
   const cameraRef = useRef<THREE.PerspectiveCamera | null>(null);
   const drones3DMap = useRef<Map<number, Drone3DComposite>>(new Map());
+  const instancedLayerRef = useRef<InstancedDroneLayer | null>(null);
   const envSystemRef = useRef<Environment3DSystem | null>(null);
   const weatherSystemRef = useRef<WeatherSystem3D | null>(null);
   const sunLightRef = useRef<THREE.DirectionalLight | null>(null);
@@ -538,10 +547,14 @@ export const ThreeCanvas: React.FC<ThreeCanvasProps> = ({
     weatherSystemRef.current = weatherSys;
     scene.add(weatherSys.group);
 
-    // 6. Drones Group
+    // 6. Drones Group (hero GLB composites) + Instanced Drone Layer (6 draw calls for 100–1,000+ drones)
     const dronesGroup = new THREE.Group();
     dronesGroup.name = 'drones_group';
     scene.add(dronesGroup);
+
+    const instancedLayer = createInstancedDroneLayer(128);
+    instancedLayerRef.current = instancedLayer;
+    scene.add(instancedLayer.group);
 
     const dropLineGeo = new THREE.BufferGeometry();
     dropLineGeo.setAttribute('position', new THREE.BufferAttribute(new Float32Array([0, 0, 0, 0, 0, 0]), 3));
@@ -571,32 +584,66 @@ export const ThreeCanvas: React.FC<ThreeCanvasProps> = ({
     let isDisposed = false;
     isMountedRef.current = true;
 
-    const populateDrones = () => {
-      // Remove/dispose drones no longer present
-      const validIds = new Set(simulationEngine.drones.map((d) => d.id));
+    const neededHeroIds = new Set<number>();
+    const heroHiddenIds = new Set<number>();
+
+    const syncHeroDrones = (
+      mode: DroneRenderMode,
+      leaderId: number,
+      selectedId: number | null | undefined,
+      allowGlb: boolean,
+    ) => {
+      neededHeroIds.clear();
+      const drones = simulationEngine.drones;
+      if (mode === 'HERO_GLB') {
+        for (let i = 0; i < drones.length; i++) {
+          neededHeroIds.add(drones[i].id);
+        }
+      } else if (mode === 'HYBRID') {
+        for (let i = 0; i < drones.length; i++) {
+          const id = drones[i].id;
+          if (id === leaderId || (selectedId !== null && selectedId !== undefined && id === selectedId)) {
+            neededHeroIds.add(id);
+          }
+        }
+      }
+
+      // Remove/dispose hero drones no longer needed in the active render mode
       drones3DMap.current.forEach((d3D, id) => {
-        if (!validIds.has(id)) {
+        if (!neededHeroIds.has(id)) {
           dronesGroup.remove(d3D.group);
           d3D.dispose();
           drones3DMap.current.delete(id);
         }
       });
 
-      const allowGlb = useGlbAssetsRef.current && effectiveTierRef.current !== 'ECO' && glbLoadedCountRef.current > 0;
-      const leaderId = simulationEngine.currentLeaderId;
-
-      simulationEngine.drones.forEach((d) => {
-        if (!drones3DMap.current.has(d.id)) {
-          const drone3D = createProceduralDrone(d.id);
-          drones3DMap.current.set(d.id, drone3D);
+      // Create missing hero drones
+      neededHeroIds.forEach((id) => {
+        if (!drones3DMap.current.has(id)) {
+          const drone3D = createProceduralDrone(id);
+          drones3DMap.current.set(id, drone3D);
           dronesGroup.add(drone3D.group);
           if (allowGlb) {
-            syncDroneGlbVisual(drone3D, d.id, d.id === leaderId, true);
+            syncDroneGlbVisual(drone3D, id, id === leaderId, true);
           }
         }
       });
     };
-    populateDrones();
+
+    const initialAllowGlb =
+      useGlbAssetsRef.current && effectiveTierRef.current !== 'ECO' && glbLoadedCountRef.current > 0;
+    const initialRenderMode = resolveDroneRenderMode(
+      simulationEngine.drones.length,
+      initialAllowGlb,
+      effectiveTierRef.current,
+    );
+    syncHeroDrones(
+      initialRenderMode,
+      simulationEngine.currentLeaderId,
+      controlsRef.current.selectedDroneId,
+      initialAllowGlb,
+    );
+    instancedLayer.group.visible = initialRenderMode !== 'HERO_GLB';
 
     // Start parallel GLB preload — update UI & upgrade scene ONCE when settled (zero flicker!)
     if (useGlbAssetsRef.current && initialTier !== 'ECO') {
@@ -628,16 +675,25 @@ export const ThreeCanvas: React.FC<ThreeCanvasProps> = ({
         mouse.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
 
         raycaster.setFromCamera(mouse, camera);
-        const intersects = raycaster.intersectObjects(dronesGroup.children, true);
-        if (intersects.length > 0) {
-          let curr: THREE.Object3D | null = intersects[0].object;
-          while (curr && curr !== dronesGroup) {
-            if (curr.userData && curr.userData.droneId) {
-              onSelectDroneRef.current(curr.userData.droneId);
-              break;
+        let pickedId: number | null = null;
+        if (dronesGroup.children.length > 0) {
+          const intersects = raycaster.intersectObjects(dronesGroup.children, true);
+          if (intersects.length > 0) {
+            let curr: THREE.Object3D | null = intersects[0].object;
+            while (curr && curr !== dronesGroup) {
+              if (curr.userData && curr.userData.droneId) {
+                pickedId = curr.userData.droneId;
+                break;
+              }
+              curr = curr.parent;
             }
-            curr = curr.parent;
           }
+        }
+        if (pickedId === null) {
+          pickedId = instancedLayer.pickDroneId(raycaster);
+        }
+        if (pickedId !== null) {
+          onSelectDroneRef.current(pickedId);
         }
       }
     };
@@ -689,6 +745,10 @@ export const ThreeCanvas: React.FC<ThreeCanvasProps> = ({
     let lastSnappedSunX = Number.NaN;
     let lastSnappedSunZ = Number.NaN;
     let lastObservedLeaderId = simulationEngine.currentLeaderId;
+    let lastObservedSelectedId = controlsRef.current.selectedDroneId;
+    let lastObservedRenderMode: DroneRenderMode = initialRenderMode;
+    let lastObservedAllowGlb = initialAllowGlb;
+    let lastObservedDroneCount = simulationEngine.drones.length;
 
     // Perf telemetry accumulators (published every 500ms to window.__HIVE_DEBUG_PERF)
     let perfWindowStart = lastTime;
@@ -728,10 +788,6 @@ export const ThreeCanvas: React.FC<ThreeCanvasProps> = ({
 
       simulationEngine.step(dt);
 
-      if (simulationEngine.drones.length !== drones3DMap.current.size) {
-        populateDrones();
-      }
-
       const currentControls = controlsRef.current;
 
       if (
@@ -767,92 +823,130 @@ export const ThreeCanvas: React.FC<ThreeCanvasProps> = ({
       const drones = simulationEngine.drones;
       const obstacles = simulationEngine.obstacles;
 
-      // Proximity conflict lines
+      // Proximity conflict lines (skip O(N^2) pairwise scan for very large instanced swarms)
       let conflictLineIdx = 0;
-      const posAttr = conflictGeo.attributes.position as THREE.BufferAttribute;
-      const dangerDistSq = avoidBuffer * avoidBuffer * 1.35;
+      if (drones.length <= 200) {
+        const posAttr = conflictGeo.attributes.position as THREE.BufferAttribute;
+        const dangerDistSq = avoidBuffer * avoidBuffer * 1.35;
 
-      for (let i = 0; i < drones.length; i++) {
-        const d1 = drones[i];
-        for (let j = i + 1; j < drones.length; j++) {
-          const d2 = drones[j];
-          const dx = d1.position.x - d2.position.x;
-          const dy = d1.position.y - d2.position.y;
-          const dz = d1.position.z - d2.position.z;
-          if (dx * dx + dy * dy + dz * dz < dangerDistSq && conflictLineIdx < maxConflictLines) {
-            conflictPositions[conflictLineIdx * 6 + 0] = d1.position.x;
-            conflictPositions[conflictLineIdx * 6 + 1] = d1.position.y;
-            conflictPositions[conflictLineIdx * 6 + 2] = d1.position.z;
-            conflictPositions[conflictLineIdx * 6 + 3] = d2.position.x;
-            conflictPositions[conflictLineIdx * 6 + 4] = d2.position.y;
-            conflictPositions[conflictLineIdx * 6 + 5] = d2.position.z;
-            conflictLineIdx++;
+        for (let i = 0; i < drones.length; i++) {
+          const d1 = drones[i];
+          for (let j = i + 1; j < drones.length; j++) {
+            const d2 = drones[j];
+            const dx = d1.position.x - d2.position.x;
+            const dy = d1.position.y - d2.position.y;
+            const dz = d1.position.z - d2.position.z;
+            if (dx * dx + dy * dy + dz * dz < dangerDistSq && conflictLineIdx < maxConflictLines) {
+              conflictPositions[conflictLineIdx * 6 + 0] = d1.position.x;
+              conflictPositions[conflictLineIdx * 6 + 1] = d1.position.y;
+              conflictPositions[conflictLineIdx * 6 + 2] = d1.position.z;
+              conflictPositions[conflictLineIdx * 6 + 3] = d2.position.x;
+              conflictPositions[conflictLineIdx * 6 + 4] = d2.position.y;
+              conflictPositions[conflictLineIdx * 6 + 5] = d2.position.z;
+              conflictLineIdx++;
+            }
           }
         }
+        conflictGeo.setDrawRange(0, conflictLineIdx * 2);
+        posAttr.needsUpdate = true;
       }
-      conflictGeo.setDrawRange(0, conflictLineIdx * 2);
-      posAttr.needsUpdate = true;
       conflictLinesMesh.visible = conflictLineIdx > 0;
 
-      // Update Drones
+      // Resolve drone render mode: INSTANCED (ECO or PROC), HERO_GLB (<=32 GLB), or HYBRID (>32 GLB)
       const allowGlb = useGlbAssetsRef.current && effectiveTierRef.current !== 'ECO' && glbLoadedCountRef.current > 0;
+      const droneRenderMode = resolveDroneRenderMode(drones.length, allowGlb, effectiveTierRef.current);
       const leaderChanged = leaderId !== lastObservedLeaderId;
-      if (leaderChanged) {
+      const selectedChanged = selectedId !== lastObservedSelectedId;
+      const modeChanged = droneRenderMode !== lastObservedRenderMode;
+      const glbChanged = allowGlb !== lastObservedAllowGlb;
+      const countChanged = drones.length !== lastObservedDroneCount;
+
+      if (modeChanged || glbChanged || countChanged || (droneRenderMode !== 'INSTANCED' && (leaderChanged || selectedChanged))) {
+        syncHeroDrones(droneRenderMode, leaderId, selectedId, allowGlb);
         lastObservedLeaderId = leaderId;
+        lastObservedSelectedId = selectedId;
+        lastObservedRenderMode = droneRenderMode;
+        lastObservedAllowGlb = allowGlb;
+        lastObservedDroneCount = drones.length;
       }
+
+      // Update Hero GLB Drones (0 in INSTANCED, 1–2 in HYBRID, <=32 in HERO_GLB)
       const scId = simulationEngine.activeScenarioId;
-      for (let i = 0; i < drones.length; i++) {
-        const d = drones[i];
-        const d3D = drones3DMap.current.get(d.id);
-        if (!d3D) continue;
+      if (drones3DMap.current.size > 0) {
+        const computeProximity = drones.length <= 200;
+        for (let i = 0; i < drones.length; i++) {
+          const d = drones[i];
+          const d3D = drones3DMap.current.get(d.id);
+          if (!d3D) continue;
 
-        let minDistance = 999;
-        for (let j = 0; j < drones.length; j++) {
-          if (i === j) continue;
-          const other = drones[j];
-          const dx = d.position.x - other.position.x;
-          const dy = d.position.y - other.position.y;
-          const dz = d.position.z - other.position.z;
-          const dist = Math.sqrt(dx * dx + dy * dy + dz * dz);
-          if (dist < minDistance) minDistance = dist;
-        }
+          let minDistance = 999;
+          if (computeProximity) {
+            for (let j = 0; j < drones.length; j++) {
+              if (i === j) continue;
+              const other = drones[j];
+              const dx = d.position.x - other.position.x;
+              const dy = d.position.y - other.position.y;
+              const dz = d.position.z - other.position.z;
+              const dist = Math.sqrt(dx * dx + dy * dy + dz * dz);
+              if (dist < minDistance) minDistance = dist;
+            }
 
-        for (let o = 0; o < obstacles.length; o++) {
-          const obs = obstacles[o];
-          const dx = d.position.x - obs.position.x;
-          const dz = d.position.z - obs.position.z;
-          const obsRadius = obs.radius || obs.size.x * 0.5;
-          const distToHull = Math.sqrt(dx * dx + dz * dz) - obsRadius;
-          if (d.position.y < obs.position.y + obs.size.y * 0.5 + 8 && distToHull < minDistance) {
-            minDistance = Math.max(0.2, distToHull);
+            for (let o = 0; o < obstacles.length; o++) {
+              const obs = obstacles[o];
+              const dx = d.position.x - obs.position.x;
+              const dz = d.position.z - obs.position.z;
+              const obsRadius = obs.radius || obs.size.x * 0.5;
+              const distToHull = Math.sqrt(dx * dx + dz * dz) - obsRadius;
+              if (d.position.y < obs.position.y + obs.size.y * 0.5 + 8 && distToHull < minDistance) {
+                minDistance = Math.max(0.2, distToHull);
+              }
+            }
           }
-        }
 
-        let proximityLevel = 0;
-        if (minDistance <= avoidBuffer * 1.08) {
-          proximityLevel = Math.max(0.05, Math.min(1.0, 1.0 - (minDistance - 1.2) / (avoidBuffer * 1.08 - 1.2)));
-        }
+          let proximityLevel = 0;
+          if (computeProximity && minDistance <= avoidBuffer * 1.08) {
+            proximityLevel = Math.max(0.05, Math.min(1.0, 1.0 - (minDistance - 1.2) / (avoidBuffer * 1.08 - 1.2)));
+          }
 
-        const isLeader = d.id === leaderId && !d.isFaulted;
-        if (allowGlb && leaderChanged) {
-          syncDroneGlbVisual(d3D, d.id, isLeader, true);
-        }
+          const isLeader = d.id === leaderId && !d.isFaulted;
+          if (allowGlb && (leaderChanged || glbChanged)) {
+            syncDroneGlbVisual(d3D, d.id, isLeader, true);
+          }
 
-        const groundY = getTerrainElevation(d.position.x, d.position.z, scId);
-        d3D.update(
-          d.position,
-          d.heading,
-          d.pitch,
-          d.roll,
-          isLeader,
-          d.id === selectedId,
-          d.isFaulted,
-          dt,
-          proximityLevel,
-          avoidRadius,
-          groundY,
-          showSpheres,
-        );
+          const groundY = getTerrainElevation(d.position.x, d.position.z, scId);
+          d3D.update(
+            d.position,
+            d.heading,
+            d.pitch,
+            d.roll,
+            isLeader,
+            d.id === selectedId,
+            d.isFaulted,
+            dt,
+            proximityLevel,
+            avoidRadius,
+            groundY,
+            showSpheres,
+          );
+        }
+      }
+
+      // Update Instanced Drone Layer (6 draw calls for all non-hero drones)
+      let instancedDroneCount = 0;
+      if (droneRenderMode === 'INSTANCED') {
+        instancedLayer.group.visible = true;
+        instancedLayer.update(drones, leaderId, selectedId, dt);
+        instancedDroneCount = drones.length;
+      } else if (droneRenderMode === 'HYBRID') {
+        instancedLayer.group.visible = true;
+        heroHiddenIds.clear();
+        drones3DMap.current.forEach((_v, id) => {
+          heroHiddenIds.add(id);
+        });
+        instancedLayer.update(drones, leaderId, selectedId, dt, heroHiddenIds);
+        instancedDroneCount = Math.max(0, drones.length - heroHiddenIds.size);
+      } else {
+        instancedLayer.group.visible = false;
       }
 
       // Drop Line
@@ -1046,6 +1140,8 @@ export const ThreeCanvas: React.FC<ThreeCanvasProps> = ({
             Number(orbitControls.target.z.toFixed(1)),
           ],
           droneCount: drones.length,
+          droneRenderMode,
+          instancedDroneCount,
         };
         perfWindowStart = frameEnd;
         perfFrames = 0;
@@ -1119,6 +1215,9 @@ export const ThreeCanvas: React.FC<ThreeCanvasProps> = ({
         d3D.dispose();
       });
       drones3DMap.current.clear();
+      scene.remove(instancedLayer.group);
+      instancedLayer.dispose();
+      instancedLayerRef.current = null;
       envSystem.dispose();
       weatherSys.dispose();
       sunLight.shadow.map?.dispose();

@@ -40,6 +40,9 @@ jobs:
         with:
           node-version: 22
 
+      - name: Verify GLB asset pipeline
+        run: python3 -B blender/scripts/generate_glb_assets.py --verify --json
+
       - name: Install dependencies
         run: npm install
 
@@ -49,5 +52,8 @@ jobs:
       - name: Build web client
         run: npm run build
 
-      - name: Run LLM adapter tests
+      - name: Verify bundled GLB asset parity
+        run: diff -rq public/assets/models dist/assets/models
+
+      - name: Run web, asset, instancing, and LLM adapter tests
         run: node --experimental-strip-types --test tests/*.test.mjs
