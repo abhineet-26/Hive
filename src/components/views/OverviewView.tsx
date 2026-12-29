@@ -38,6 +38,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
 
   // Natural Language AI Mission Planner state
   const [cmdInput, setCmdInput] = useState('');
+  const [inputError, setInputError] = useState<string | null>(null);
   const [isAiSubmitting, setIsAiSubmitting] = useState(false);
   const [proposal, setProposal] = useState<MissionProposal | null>(null);
   const [aiError, setAiError] = useState<string | null>(null);
@@ -57,8 +58,12 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
 
   // Handle AI Prompt Submission
   const handleSendPrompt = async (textToSend?: string) => {
-    const text = textToSend || cmdInput;
-    if (!text.trim()) return;
+    const text = (textToSend ?? cmdInput).trim();
+    if (text.length < 3) {
+      setInputError('Enter at least 3 characters (e.g., "Switch to column formation").');
+      return;
+    }
+    setInputError(null);
     setIsAiSubmitting(true);
     setAiError(null);
     try {
@@ -116,16 +121,16 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
               </span>
             </div>
 
-            <div className="h-4 w-px bg-white/15" />
+            <div className="hidden sm:block h-4 w-px bg-white/15" />
 
-            <div className="flex items-center gap-1.5 text-slate-400 font-mono text-[11px]">
+            <div className="hidden sm:flex items-center gap-1.5 text-slate-400 font-mono text-[11px]">
               <span className="material-symbols-outlined text-[14px] text-slate-400">schedule</span>
               <span>UTC {liveUtc}</span>
             </div>
 
-            <div className="h-4 w-px bg-white/15" />
+            <div className="hidden md:block h-4 w-px bg-white/15" />
 
-            <div className="flex items-center gap-1.5 font-mono text-[11px]">
+            <div className="hidden md:flex items-center gap-1.5 font-mono text-[11px]">
               <span className="material-symbols-outlined text-[14px] text-[#22c55e]">wifi</span>
               <span className="text-[#51dea3] font-semibold">STRONG (-62dBm)</span>
             </div>
@@ -302,13 +307,18 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
                 <span className="text-[10px] text-slate-400">DIST: <b className="text-white">9.37 km</b></span>
               </div>
 
-              <div className="flex items-center gap-1.5 bg-black/40 rounded-xl p-1 border border-white/10">
+              <div className={`flex items-center gap-1.5 bg-black/40 rounded-xl p-1 border ${inputError ? 'border-[#F06B72]/70' : 'border-white/10'}`}>
                 <input
                   id="copilot-command-input"
                   name="copilotCommand"
                   type="text"
+                  aria-invalid={Boolean(inputError)}
+                  aria-describedby={inputError ? 'copilot-command-error' : undefined}
                   value={cmdInput}
-                  onChange={(e) => setCmdInput(e.target.value)}
+                  onChange={(e) => {
+                    setCmdInput(e.target.value);
+                    if (inputError) setInputError(null);
+                  }}
                   onKeyDown={(e) => e.key === 'Enter' && handleSendPrompt()}
                   placeholder={
                     controls.activeScenarioId === 'IND-TF3'
@@ -335,6 +345,11 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
                   )}
                 </button>
               </div>
+              {inputError && (
+                <p id="copilot-command-error" role="alert" className="font-mono text-[10px] text-[#ffb4ab]">
+                  {inputError}
+                </p>
+              )}
 
               <div className="flex items-center gap-1.5 overflow-x-auto text-[9px] font-mono text-slate-400">
                 {(
@@ -411,6 +426,11 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
                   <span className="material-symbols-outlined text-[18px]">close</span>
                 </button>
               </div>
+              {inputError && (
+                <p id="copilot-command-error" role="alert" className="font-mono text-[10px] text-[#ffb4ab]">
+                  {inputError}
+                </p>
+              )}
 
               <div className="text-xs text-slate-200">
                 {proposal.summary}
@@ -443,6 +463,11 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
                   AUTHORIZE & DISPATCH
                 </button>
               </div>
+              {inputError && (
+                <p id="copilot-command-error" role="alert" className="font-mono text-[10px] text-[#ffb4ab]">
+                  {inputError}
+                </p>
+              )}
             </div>
           )}
         </div>

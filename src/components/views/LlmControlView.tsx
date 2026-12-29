@@ -31,7 +31,10 @@ export const LlmControlView: React.FC<LlmControlViewProps> = ({
 
   const handleSubmitPrompt = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
-    if (!operatorPrompt.trim()) return;
+    if (operatorPrompt.trim().length < 3) {
+      setPlannerError('Please enter a mission instruction of at least 3 characters.');
+      return;
+    }
 
     setIsSubmitting(true);
     setPlannerError(null);

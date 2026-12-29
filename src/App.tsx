@@ -18,6 +18,7 @@ import { ReplayView } from './components/views/ReplayView';
 import { MetricsView } from './components/views/MetricsView';
 import { EventsLogsView } from './components/views/EventsLogsView';
 import { SettingsView } from './components/views/SettingsView';
+import { NotFoundView, PrivacyView, REPO_CONTACT_URL, TermsView } from './components/views/InfoPages';
 import { simulationEngine } from './simulation/engine';
 import { hiveBridgeClient } from './transport/hiveBridgeClient';
 import { BridgeCommandName, BridgeConnectionStatus, BridgeDataMode } from './types/protocol';
@@ -40,12 +41,182 @@ import {
   SwarmMetrics
 } from './types/simulation';
 
+type PageRoute = NavTabId | 'privacy' | 'terms' | 'not-found';
+
+const PATH_TO_ROUTE: Record<string, PageRoute> = {
+  '/': 'overview',
+  '/overview': 'overview',
+  '/swarm': 'swarm',
+  '/scenarios': 'scenarios',
+  '/environment': 'environment',
+  '/fault-injection': 'fault-injection',
+  '/llm-control': 'llm-control',
+  '/replay': 'replay',
+  '/metrics': 'metrics',
+  '/events-and-logs': 'events-and-logs',
+  '/settings': 'settings',
+  '/privacy': 'privacy',
+  '/terms': 'terms',
+};
+
+const ROUTE_TO_PATH: Record<Exclude<PageRoute, 'not-found'>, string> = {
+  overview: '/',
+  swarm: '/swarm',
+  scenarios: '/scenarios',
+  environment: '/environment',
+  'fault-injection': '/fault-injection',
+  'llm-control': '/llm-control',
+  replay: '/replay',
+  metrics: '/metrics',
+  'events-and-logs': '/events-and-logs',
+  settings: '/settings',
+  privacy: '/privacy',
+  terms: '/terms',
+};
+
+const ROUTE_META: Record<PageRoute, { title: string; description: string }> = {
+  overview: {
+    title: 'HIVE — 3D Swarm Digital Twin Cockpit',
+    description: 'Real-time 3D multi-drone swarm digital twin powered by an authoritative C++20 physics engine and WebSocket Protocol v1.',
+  },
+  swarm: {
+    title: 'Fleet & Swarm Telemetry — HIVE',
+    description: 'Inspect per-drone battery, altitude, heading, role, and health telemetry across the active autonomous swarm.',
+  },
+  scenarios: {
+    title: 'Virtual World Corridors & Scenarios — HIVE',
+    description: 'Switch between urban, mountain valley, industrial tank farm, offshore maritime, and tactical airbase simulation corridors.',
+  },
+  environment: {
+    title: 'Atmosphere & Sensor Envelope — HIVE',
+    description: 'Control weather presets, wind vectors, day/night state, drag multipliers, and simulated sensor noise live in C++.',
+  },
+  'fault-injection': {
+    title: 'Fault Injection & Chaos Lab — HIVE',
+    description: 'Inject validated network drops, latency, duplicates, blackouts, and actuator/sensor degradation to test swarm resilience.',
+  },
+  'llm-control': {
+    title: 'AI Mission Copilot — HIVE',
+    description: 'Submit natural-language mission commands validated through server-side Gemini or deterministic fallback parsing.',
+  },
+  replay: {
+    title: 'Blackbox Replay (HIVE-REC v2) — HIVE',
+    description: 'Record, save, clear, and review structured HIVE-REC v2 swarm snapshots, commands, events, and faults.',
+  },
+  metrics: {
+    title: 'Swarm Metrics & Coverage — HIVE',
+    description: 'Monitor coverage grid progress, collisions, leader re-elections, message throughput, and exportable telemetry JSON.',
+  },
+  'events-and-logs': {
+    title: 'Audit & Event Log — HIVE',
+    description: 'Trace operator actions, bridge command results, fault events, and swarm state transitions in real time.',
+  },
+  settings: {
+    title: 'System & Bridge Settings — HIVE',
+    description: 'Review simulation bounds, bridge connection configuration, safety envelopes, and local runtime diagnostics.',
+  },
+  privacy: {
+    title: 'Privacy Policy — HIVE',
+    description: 'Honest local-first privacy notice detailing zero third-party tracking cookies, server-side API keys, and opt-in local analytics.',
+  },
+  terms: {
+    title: 'Terms & Simulation Disclaimer — HIVE',
+    description: 'Apache-2.0 open-source license terms and simulation-only safety disclaimer for the HIVE platform.',
+  },
+  'not-found': {
+    title: '404 Sector Not Found — HIVE',
+    description: 'The requested HIVE route does not exist. Return to the 3D swarm cockpit or explore available scenarios.',
+  },
+};
+
+const PRIVACY_ACK_KEY = 'hive_privacy_ack_v1';
+
+function readRouteFromPath(pathname: string): PageRoute {
+  const normalized = pathname.length > 1 ? pathname.replace(/\/+$/, '') : pathname;
+  return PATH_TO_ROUTE[normalized] || 'not-found';
+}
+
 export default function App() {
-  const [activeTab, setActiveTab] = useState<NavTabId>('overview');
+  const [currentPath, setCurrentPath] = useState<string>(() =>
+    typeof window !== 'undefined' ? window.location.pathname : '/'
+  );
+  const [activeRoute, setActiveRoute] = useState<PageRoute>(() =>
+    typeof window !== 'undefined' ? readRouteFromPath(window.location.pathname) : 'overview'
+  );
+  const activeTab: NavTabId =
+    activeRoute === 'privacy' || activeRoute === 'terms' || activeRoute === 'not-found'
+      ? 'overview'
+      : activeRoute;
+
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState<boolean>(true);
+  const [isMobileNavOpen, setIsMobileNavOpen] = useState<boolean>(false);
+  const [privacyAck, setPrivacyAck] = useState<boolean>(() => {
+    try {
+      return typeof window !== 'undefined' && window.localStorage.getItem(PRIVACY_ACK_KEY) === '1';
+    } catch {
+      return false;
+    }
+  });
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const [dataMode, setDataMode] = useState<BridgeDataMode>('MOCK');
   const [connectionStatus, setConnectionStatus] = useState<BridgeConnectionStatus>('disconnected');
+
+  const navigateToPath = useCallback((path: string) => {
+    const nextRoute = readRouteFromPath(path);
+    if (typeof window !== 'undefined' && window.location.pathname !== path) {
+      window.history.pushState({}, '', path);
+    }
+    setCurrentPath(path);
+    setActiveRoute(nextRoute);
+    setIsMobileNavOpen(false);
+  }, []);
+
+  const setActiveTab = useCallback((tab: NavTabId) => {
+    navigateToPath(ROUTE_TO_PATH[tab] || '/');
+  }, [navigateToPath]);
+
+  // Sync browser back/forward navigation
+  useEffect(() => {
+    const onPopState = () => {
+      const p = window.location.pathname;
+      setCurrentPath(p);
+      setActiveRoute(readRouteFromPath(p));
+    };
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, []);
+
+  // Per-page document title & meta description
+  useEffect(() => {
+    const meta = ROUTE_META[activeRoute] || ROUTE_META.overview;
+    document.title = meta.title;
+    let descEl = document.querySelector('meta[name="description"]');
+    if (!descEl) {
+      descEl = document.createElement('meta');
+      descEl.setAttribute('name', 'description');
+      document.head.appendChild(descEl);
+    }
+    descEl.setAttribute('content', meta.description);
+  }, [activeRoute]);
+
+  // Opt-in privacy-first local analytics (anonymous route counts only, zero PII/cookies)
+  useEffect(() => {
+    if (!privacyAck) return;
+    void fetch('/api/analytics/event', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ event: 'page_view', route: currentPath }),
+    }).catch(() => {});
+  }, [privacyAck, currentPath]);
+
+  const handleAcknowledgePrivacy = useCallback(() => {
+    try {
+      window.localStorage.setItem(PRIVACY_ACK_KEY, '1');
+    } catch {
+      // Ignore storage errors in private browsing
+    }
+    setPrivacyAck(true);
+  }, []);
 
   // Simulation controls state
   const [controls, setControls] = useState<SimulationControlState>({
@@ -473,15 +644,27 @@ export default function App() {
         <Sidebar
           activeTab={activeTab}
           onSelectTab={setActiveTab}
+          onNavigatePath={navigateToPath}
           airborneCount={metrics.activeCount}
           activeFaultsCount={activeFaults.length}
           activeScenarioId={controls.activeScenarioId}
           isCollapsed={isSidebarCollapsed}
+          mobileOpen={isMobileNavOpen}
+          onCloseMobile={() => setIsMobileNavOpen(false)}
           onToggleCollapse={() => setIsSidebarCollapsed((prev) => !prev)}
         />
 
-        {/* Content Container (Offset dynamically: ml-16 when collapsed, ml-64 when expanded) */}
-        <main className={`flex-1 ${isSidebarCollapsed ? 'ml-14' : 'ml-56'} flex flex-col overflow-hidden relative transition-all duration-300 ease-out`}>
+        {/* Mobile backdrop when slide-over sidebar is open */}
+        {isMobileNavOpen && (
+          <div
+            role="presentation"
+            onClick={() => setIsMobileNavOpen(false)}
+            className="fixed inset-0 top-14 bg-black/60 z-30 md:hidden"
+          />
+        )}
+
+        {/* Content Container (responsive on mobile; offset on md+ by sidebar width) */}
+        <main className={`flex-1 ml-0 ${isSidebarCollapsed ? 'md:ml-14' : 'md:ml-56'} pb-14 md:pb-0 flex flex-col overflow-hidden relative transition-all duration-300 ease-out`}>
           {/* Prominent MOCK / STALE / DISCONNECTED Data-Mode Banner */}
           {dataMode !== 'LIVE' && (
             <div className="px-4 py-1 bg-[#f59e0b]/10 border-b border-[#f59e0b]/30 text-[#fbbf24] font-mono text-[10px] flex items-center justify-between flex-shrink-0 z-30">
@@ -505,7 +688,7 @@ export default function App() {
           )}
 
           {/* TAB: OVERVIEW */}
-          {activeTab === 'overview' && (
+          {activeRoute === 'overview' && (
             <div className="relative w-full h-full overflow-hidden flex">
               {/* Three.js 3D Viewport (Active in 3D WORLD or SPLIT modes) */}
               <div
@@ -664,9 +847,87 @@ export default function App() {
           )}
 
           {/* TAB: SYSTEM SETTINGS */}
-          {activeTab === 'settings' && <SettingsView />}
+          {activeRoute === 'settings' && <SettingsView />}
+
+          {/* LEGAL & INFO PAGES */}
+          {activeRoute === 'privacy' && <PrivacyView onNavigate={navigateToPath} />}
+          {activeRoute === 'terms' && <TermsView onNavigate={navigateToPath} />}
+          {activeRoute === 'not-found' && <NotFoundView pathname={currentPath} onNavigate={navigateToPath} />}
         </main>
       </div>
+
+      {/* Dismissible Local Storage & Privacy Notice (Zero third-party cookies) */}
+      {!privacyAck && (
+        <div
+          role="region"
+          aria-label="Local privacy and storage notice"
+          className="fixed bottom-16 md:bottom-4 left-3 right-3 md:left-auto md:right-4 md:max-w-sm z-50 rounded-xl border border-[#2A384A] bg-[#0f1724]/95 backdrop-blur-xl p-3.5 shadow-2xl text-[11px] text-[#CBD5E1] flex flex-col gap-2.5"
+        >
+          <p className="leading-relaxed">
+            HIVE uses <strong className="text-white">local storage only</strong> (no third-party tracking cookies) and optional
+            anonymous in-memory route counters.
+          </p>
+          <div className="flex flex-wrap items-center justify-between gap-2 font-mono text-[10px]">
+            <div className="flex items-center gap-3">
+              <button type="button" onClick={() => navigateToPath('/privacy')} className="text-[#8ad2ff] hover:underline cursor-pointer">
+                Privacy
+              </button>
+              <button type="button" onClick={() => navigateToPath('/terms')} className="text-[#8ad2ff] hover:underline cursor-pointer">
+                Terms
+              </button>
+              <a href={REPO_CONTACT_URL} target="_blank" rel="noreferrer" className="text-[#9BAABD] hover:text-white">
+                Contact
+              </a>
+            </div>
+            <button
+              type="button"
+              onClick={handleAcknowledgePrivacy}
+              className="px-3 py-1 rounded-md bg-[#51dea3] hover:bg-[#43bd8a] text-[#0B131E] font-bold cursor-pointer"
+            >
+              Got it
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Sticky Mobile Quick-Action Bar (< md viewports) */}
+      <nav
+        aria-label="Mobile quick navigation"
+        className="md:hidden fixed bottom-0 left-0 right-0 h-14 z-40 bg-[#0a0d14]/95 backdrop-blur-xl border-t border-white/10 grid grid-cols-4 font-mono text-[10px]"
+      >
+        <button
+          type="button"
+          onClick={() => navigateToPath('/')}
+          className={`flex flex-col items-center justify-center gap-0.5 cursor-pointer ${activeRoute === 'overview' ? 'text-[#51dea3]' : 'text-slate-400'}`}
+        >
+          <span className="material-symbols-outlined text-[18px]" aria-hidden="true">grid_view</span>
+          <span>3D View</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => navigateToPath('/swarm')}
+          className={`flex flex-col items-center justify-center gap-0.5 cursor-pointer ${activeRoute === 'swarm' ? 'text-[#38bdf8]' : 'text-slate-400'}`}
+        >
+          <span className="material-symbols-outlined text-[18px]" aria-hidden="true">flight</span>
+          <span>Swarm</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => navigateToPath('/llm-control')}
+          className={`flex flex-col items-center justify-center gap-0.5 cursor-pointer ${activeRoute === 'llm-control' ? 'text-purple-300' : 'text-slate-400'}`}
+        >
+          <span className="material-symbols-outlined text-[18px]" aria-hidden="true">smart_toy</span>
+          <span>Copilot</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => setIsMobileNavOpen((prev) => !prev)}
+          className={`flex flex-col items-center justify-center gap-0.5 cursor-pointer ${isMobileNavOpen ? 'text-white' : 'text-slate-400'}`}
+        >
+          <span className="material-symbols-outlined text-[18px]" aria-hidden="true">{isMobileNavOpen ? 'close' : 'menu'}</span>
+          <span>Menu</span>
+        </button>
+      </nav>
     </div>
   );
 }

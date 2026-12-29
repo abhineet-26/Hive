@@ -15,7 +15,37 @@ const app = express();
 const PORT = process.env.PORT ? parseInt(process.env.PORT, 10) : 3000;
 const BRIDGE_HTTP_URL = process.env.HIVE_BRIDGE_HTTP_URL || 'http://localhost:9002';
 
-app.use(express.json());
+app.use(express.json({ limit: '256kb' }));
+
+const KNOWN_CLIENT_ROUTES = new Set([
+  '/',
+  '/overview',
+  '/swarm',
+  '/scenarios',
+  '/environment',
+  '/fault-injection',
+  '/llm-control',
+  '/replay',
+  '/metrics',
+  '/events-and-logs',
+  '/settings',
+  '/privacy',
+  '/terms'
+]);
+
+// Bounded, privacy-first in-memory analytics (zero cookies, zero IP/PII storage)
+const ALLOWED_ANALYTICS_EVENTS = new Set([
+  'page_view',
+  'scenario_change',
+  'quality_change',
+  'copilot_prompt'
+]);
+const analyticsState = {
+  totalEvents: 0,
+  countsByEvent: new Map<string, number>(),
+  countsByRoute: new Map<string, number>(),
+  maxRouteKeys: 32
+};
 
 // Initialize server-side Google GenAI provider only if API key is configured
 const apiKey = process.env.GEMINI_API_KEY || '';
@@ -79,8 +109,16 @@ app.post('/api/mission-planner', async (req: Request, res: Response) => {
     useThinking?: boolean;
   };
 
+  if (typeof prompt !== 'string' || prompt.trim().length < 3) {
+    res.status(400).json({
+      success: false,
+      error: { code: 'INVALID_PAYLOAD', message: 'Prompt must be at least 3 characters long.' }
+    });
+    return;
+  }
+
   const result = await planMissionWithAdapter(
-    prompt || '',
+    prompt,
     { activeScenario, droneCount, status, metrics },
     { provider: geminiProvider, useThinking }
   );
@@ -99,6 +137,56 @@ app.get('/api/mission-audit', (_req: Request, res: Response) => {
   res.json({ count: entries.length, entries });
 });
 
+// Privacy-first local analytics (no PII, no cookies, bounded RAM counters)
+app.post('/api/analytics/event', (req: Request, res: Response) => {
+  const body = (req.body || {}) as { event?: unknown; route?: unknown };
+  const eventName = typeof body.event === 'string' ? body.event.trim() : '';
+  if (!ALLOWED_ANALYTICS_EVENTS.has(eventName)) {
+    res.status(400).json({
+      success: false,
+      error: { code: 'INVALID_EVENT', message: 'Unsupported analytics event name.' }
+    });
+    return;
+  }
+  const route =
+    typeof body.route === 'string' && KNOWN_CLIENT_ROUTES.has(body.route)
+      ? body.route
+      : '/other';
+
+  analyticsState.totalEvents += 1;
+  analyticsState.countsByEvent.set(
+    eventName,
+    (analyticsState.countsByEvent.get(eventName) || 0) + 1
+  );
+  if (analyticsState.countsByRoute.has(route) || analyticsState.countsByRoute.size < analyticsState.maxRouteKeys) {
+    analyticsState.countsByRoute.set(
+      route,
+      (analyticsState.countsByRoute.get(route) || 0) + 1
+    );
+  }
+  res.status(202).json({ accepted: true, totalEvents: analyticsState.totalEvents });
+});
+
+app.get('/api/analytics/summary', (_req: Request, res: Response) => {
+  res.json({
+    enabled: true,
+    mode: 'local-in-memory',
+    piiCollected: false,
+    cookiesUsed: false,
+    totalEvents: analyticsState.totalEvents,
+    countsByEvent: Object.fromEntries(analyticsState.countsByEvent),
+    countsByRoute: Object.fromEntries(analyticsState.countsByRoute)
+  });
+});
+
+// Explicit JSON 404 for unknown API routes
+app.all('/api/*', (req: Request, res: Response) => {
+  res.status(404).json({
+    success: false,
+    error: { code: 'NOT_FOUND', message: `Unknown API endpoint: ${req.method} ${req.path}` }
+  });
+});
+
 async function startServer() {
   if (process.env.NODE_ENV !== 'production') {
     const vite = await createViteServer({
@@ -108,8 +196,9 @@ async function startServer() {
     app.use(vite.middlewares);
   } else {
     app.use(express.static('dist'));
-    app.get('*', (_req, res) => {
-      res.sendFile('dist/index.html', { root: '.' });
+    app.get('*', (req: Request, res: Response) => {
+      const status = KNOWN_CLIENT_ROUTES.has(req.path) ? 200 : 404;
+      res.status(status).sendFile('dist/index.html', { root: '.' });
     });
   }
 

@@ -443,6 +443,8 @@ export const OrthographicMiniMap: React.FC<OrthographicMiniMapProps> = ({
               ref={canvasRef}
               width={220}
               height={220}
+              role="img"
+              aria-label={`Top-down orthographic radar map for sector ${scenarioId}`}
               onClick={handleCanvasClick}
               className="w-full h-full block cursor-crosshair"
             />

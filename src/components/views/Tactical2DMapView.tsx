@@ -570,6 +570,8 @@ export const Tactical2DMapView: React.FC<Tactical2DMapViewProps> = ({
       {/* 2D Canvas Viewport */}
       <canvas
         ref={canvasRef}
+        role="img"
+        aria-label="Interactive 2D tactical swarm radar map"
         onWheel={handleWheel}
         onMouseDown={handleMouseDown}
         onMouseMove={handleMouseMove}

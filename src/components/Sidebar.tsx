@@ -15,10 +15,13 @@ export type NavTabId =
 interface SidebarProps {
   activeTab: NavTabId;
   onSelectTab: (tab: NavTabId) => void;
+  onNavigatePath?: (path: string) => void;
   airborneCount: number;
   activeFaultsCount: number;
   activeScenarioId?: string;
   isCollapsed?: boolean;
+  mobileOpen?: boolean;
+  onCloseMobile?: () => void;
   onToggleCollapse?: () => void;
 }
 
@@ -33,10 +36,13 @@ const SCENARIO_BADGES: Record<string, string> = {
 export const Sidebar: React.FC<SidebarProps> = ({
   activeTab,
   onSelectTab,
+  onNavigatePath,
   airborneCount,
   activeFaultsCount,
   activeScenarioId = 'GRID-07',
   isCollapsed = false,
+  mobileOpen = false,
+  onCloseMobile,
   onToggleCollapse
 }) => {
   const navItems: Array<{
@@ -66,8 +72,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
   return (
     <aside
-      className={`fixed left-0 top-14 bottom-0 ${
-        isCollapsed ? 'w-14' : 'w-56'
+      className={`fixed left-0 top-14 bottom-14 md:bottom-0 ${
+        isCollapsed ? 'w-56 md:w-14' : 'w-56'
+      } ${
+        mobileOpen ? 'translate-x-0' : '-translate-x-full md:translate-x-0'
       } bg-[#0b0f17]/95 backdrop-blur-2xl border-r border-white/10 z-40 flex flex-col justify-between py-2 select-none transition-all duration-300 ease-out`}
     >
       <div className="flex flex-col gap-1">
@@ -169,6 +177,36 @@ export const Sidebar: React.FC<SidebarProps> = ({
             <div className="flex justify-between text-slate-400 text-[9px]">
               <span>TELEMETRY</span>
               <span className="text-white">60.0 Hz</span>
+            </div>
+            <div className="flex items-center justify-between pt-1 mt-1 border-t border-white/10 text-[9px] text-slate-400">
+              <button
+                type="button"
+                onClick={() => {
+                  onNavigatePath?.('/privacy');
+                  onCloseMobile?.();
+                }}
+                className="hover:text-[#8ad2ff] cursor-pointer"
+              >
+                Privacy
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  onNavigatePath?.('/terms');
+                  onCloseMobile?.();
+                }}
+                className="hover:text-[#8ad2ff] cursor-pointer"
+              >
+                Terms
+              </button>
+              <a
+                href="https://github.com/abhineet-26/HIve/issues"
+                target="_blank"
+                rel="noreferrer"
+                className="hover:text-[#8ad2ff]"
+              >
+                Issues
+              </a>
             </div>
           </div>
         ) : (

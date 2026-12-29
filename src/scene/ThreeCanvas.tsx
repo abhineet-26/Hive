@@ -214,6 +214,7 @@ export const ThreeCanvas: React.FC<ThreeCanvasProps> = ({
   useGlbAssetsRef.current = useGlbAssets;
 
   const [glbLoadedCount, setGlbLoadedCount] = useState<number>(0);
+  const [isGlbLoading, setIsGlbLoading] = useState<boolean>(false);
   const glbLoadedCountRef = useRef(0);
   glbLoadedCountRef.current = glbLoadedCount;
 
@@ -635,12 +636,14 @@ export const ThreeCanvas: React.FC<ThreeCanvasProps> = ({
 
     // Start parallel GLB preload — update UI & upgrade scene ONCE when settled (zero flicker!)
     if (useGlbAssetsRef.current && initialTier !== 'ECO') {
+      setIsGlbLoading(true);
       void preloadHiveAssets({
         enabled: true,
         onStatus: (stats) => {
           if (isDisposed || !isMountedRef.current) return;
           if (stats.status === 'ready' || stats.status === 'fallback' || stats.status === 'error') {
             setGlbLoadedCount(stats.loadedCount);
+            setIsGlbLoading(false);
           }
         },
       });
@@ -1245,8 +1248,23 @@ export const ThreeCanvas: React.FC<ThreeCanvasProps> = ({
       {/* Three.js Canvas Container */}
       <div
         ref={containerRef}
+        role="img"
+        aria-label="Interactive 3D drone swarm simulation viewport"
         className="absolute inset-0 w-full h-full cursor-grab active:cursor-grabbing"
       />
+
+      {/* Non-blocking GLB Asset Loading Indicator */}
+      {isGlbLoading && !webglError && (
+        <div
+          role="status"
+          aria-live="polite"
+          style={{ top: 'calc(3.25rem + var(--hive-drawer-offset, 0px))' }}
+          className="absolute left-3 z-30 flex items-center gap-2 rounded-lg border border-[#38bdf8]/30 bg-[#0f1724]/90 px-2.5 py-1 font-mono text-[10px] text-[#8ad2ff] backdrop-blur-md shadow-lg"
+        >
+          <span className="h-2.5 w-2.5 rounded-full border-2 border-[#38bdf8] border-t-transparent animate-spin" aria-hidden="true" />
+          <span>Loading 3D assets…</span>
+        </div>
+      )}
 
       {/* Compact Top-Left WebGL Render Quality & Asset Mode Switcher */}
       {!webglError && (
