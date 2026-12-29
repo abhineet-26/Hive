@@ -360,6 +360,8 @@ export const Header: React.FC<HeaderProps> = ({
             </span>
             <div className="flex items-center gap-2 bg-[#141824] px-2.5 py-1 rounded-lg border border-white/[0.08]">
               <select
+                id="header-topology-select"
+                name="topology"
                 value={controls.topology}
                 onChange={(e) => onUpdateControls?.({ topology: e.target.value as FormationTopology })}
                 className="bg-transparent text-white font-mono text-[10px] focus:outline-none cursor-pointer"

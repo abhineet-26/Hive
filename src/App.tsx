@@ -478,6 +478,7 @@ export default function App() {
           onSelectTab={setActiveTab}
           airborneCount={metrics.activeCount}
           activeFaultsCount={activeFaults.length}
+          activeScenarioId={controls.activeScenarioId}
           isCollapsed={isSidebarCollapsed}
           onToggleCollapse={() => setIsSidebarCollapsed((prev) => !prev)}
         />

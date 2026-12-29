@@ -156,31 +156,7 @@ function createProceduralTerrainTexture(type: string): THREE.CanvasTexture {
       }
     });
 
-    const chevronAreas = [
-      { x: 50, z: -25, w: 60, d: 20 },
-      { x: -60, z: -20, w: 40, d: 15 },
-      { x: 0, z: 55, w: 50, d: 15 },
-    ];
-    chevronAreas.forEach((ca) => {
-      const cx = toPx(ca.x - ca.w / 2);
-      const cz = toPx(ca.z - ca.d / 2);
-      const cw = toSpan(ca.w);
-      const cd = toSpan(ca.d);
-      ctx.fillStyle = '#f5b84b';
-      ctx.fillRect(cx, cz, cw, cd);
-      ctx.fillStyle = '#111827';
-      ctx.save();
-      ctx.beginPath();
-      ctx.rect(cx, cz, cw, cd);
-      ctx.clip();
-      for (let s = cx - cd; s < cx + cw + cd; s += 10) {
-        ctx.beginPath();
-        ctx.moveTo(s, cz); ctx.lineTo(s + 5, cz); ctx.lineTo(s + 5 - cd, cz + cd); ctx.lineTo(s - cd, cz + cd);
-        ctx.fill();
-      }
-      ctx.restore();
-    });
-
+    // Chevron hazard strips are rendered as crisp tiled 3D decals in buildEnvironment so they stay sharp up close
     return finalizeCanvasTexture(canvas, 1, 1, true, true);
   }
 
@@ -1418,6 +1394,7 @@ export function createEnvironmentSystem(
         } else if (style === 'storage_tank') {
           const tankGlb = tryCloneFittedGlb('hive_industrial_tank', rad * 2, h, rad * 2, false);
           if (tankGlb) {
+            // hive_industrial_tank.glb already includes its own grounded concrete pad & containment bund ring
             indGroup.add(tankGlb);
           } else {
             const tank = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(rad, rad, h, 20)), tankSteelMat);
@@ -1428,10 +1405,10 @@ export function createEnvironmentSystem(
             const roof = new THREE.Mesh(trackGeo(new THREE.ConeGeometry(rad * 1.02, 3.5, 20)), roofMat);
             roof.position.y = h + 1.75;
             indGroup.add(roof);
+            const bund = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(rad * 1.28, rad * 1.35, 3.6, 20, 1, true)), bundWallMat);
+            bund.position.y = 1.8;
+            indGroup.add(bund);
           }
-          const bund = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(rad * 1.28, rad * 1.35, 3.6, 20, 1, true)), bundWallMat);
-          bund.position.y = 1.8;
-          indGroup.add(bund);
         } else if (style === 'compressor_bld') {
           const compGlb = tryCloneFittedGlb('hive_compressor_hall', obs.size.x, h, obs.size.z, false, true);
           if (compGlb) {
@@ -1978,6 +1955,49 @@ export function createEnvironmentSystem(
         lamps.push({ x: 18, y: 0, z, rotY: Math.PI, sx: 1 });
       }
       addInstancedAsset(propsGroup, 'hive_street_lamp', lamps, lampFallbackParts, false, false);
+      // Crisp high-res tiled hazard stripe decals (avoids blurry 1024px ground texture stripes up close)
+      const hazardCanvas = document.createElement('canvas');
+      hazardCanvas.width = 64;
+      hazardCanvas.height = 64;
+      const hCtx = hazardCanvas.getContext('2d')!;
+      hCtx.fillStyle = '#f5b84b';
+      hCtx.fillRect(0, 0, 64, 64);
+      hCtx.fillStyle = '#111827';
+      hCtx.beginPath();
+      hCtx.moveTo(0, 64); hCtx.lineTo(32, 64); hCtx.lineTo(64, 32); hCtx.lineTo(64, 0);
+      hCtx.closePath();
+      hCtx.fill();
+      hCtx.beginPath();
+      hCtx.moveTo(0, 32); hCtx.lineTo(32, 0); hCtx.lineTo(0, 0);
+      hCtx.closePath();
+      hCtx.fill();
+      const hazardAreas = [
+        { x: 50, z: -25, w: 60, d: 20 },
+        { x: -60, z: -20, w: 40, d: 15 },
+        { x: 0, z: 55, w: 50, d: 15 },
+      ];
+      hazardAreas.forEach((ca) => {
+        const tex = new THREE.CanvasTexture(hazardCanvas);
+        tex.colorSpace = THREE.SRGBColorSpace;
+        tex.wrapS = THREE.RepeatWrapping;
+        tex.wrapT = THREE.RepeatWrapping;
+        tex.repeat.set(Math.max(1, ca.w / 6), Math.max(1, ca.d / 6));
+        tex.anisotropy = 4;
+        trackTex(tex);
+        const decalMat = trackMat(new THREE.MeshStandardMaterial({
+          map: tex,
+          roughness: 0.78,
+          metalness: 0.08,
+          polygonOffset: true,
+          polygonOffsetFactor: -1,
+          polygonOffsetUnits: -1,
+        }));
+        const decal = new THREE.Mesh(trackGeo(new THREE.PlaneGeometry(ca.w, ca.d)), decalMat);
+        decal.rotation.x = -Math.PI / 2;
+        decal.position.set(ca.x, 0.05, ca.z);
+        decal.receiveShadow = true;
+        propsGroup.add(decal);
+      });
       // Clear of IND-BLD-01 (x:0,z:20,w:68,d:46) and IND-BLD-02 (x:-60,z:-20,w:42,d:38)
       addScenarioInfrastructure(0, -18, -105, -20);
     } else if (scId === 'MAR-16') {
@@ -2531,22 +2551,22 @@ export function createWeatherSystem(): WeatherSystem3D {
       0x8b9ab0,
     );
 
-    // 3. Fog Banks (~10 low translucent mist banks at y = 8..22m; GLB mode only, procedural uses groundMist plane)
+    // Soft atmospheric ground-level fog banks (low opacity so no hard polygon saucer silhouettes appear)
     if (useGlb && extractInstancedParts('hive_weather_fog_bank')) {
-      const fogItems = createWeatherItems(10, 90, 340, 8, 22, 1.15, 2.0, 6.0, 2.8, 3303);
+      const fogItems = createWeatherItems(10, 120, 380, 4, 16, 1.35, 2.3, 6.0, 2.8, 3303);
       fogBankLayer = buildInstancedLayer(
         'weather_fog_banks',
         'hive_weather_fog_bank',
         true,
         fogItems,
-        820,
-        0.42,
+        880,
+        0.09,
         false,
         () => [],
       );
     }
 
-    // 4. Instanced 3D GLB Raindrops (900 elongated streaks in ONE InstancedMesh draw call)
+    // 4. Instanced 3D GLB Raindrops (thin, subtle streaks with camera-proximity culling)
     if (useGlb) {
       const dropParts = extractInstancedParts('hive_weather_rain_drop');
       if (dropParts && dropParts.length > 0) {
@@ -2555,10 +2575,10 @@ export function createWeatherSystem(): WeatherSystem3D {
         const bb = part.geometry.boundingBox;
         if (bb) {
           bb.getSize(_wSize);
-          rainBaseStretchX = _wSize.x > 0.001 ? Math.min(2.5, Math.max(0.4, 0.14 / _wSize.x)) : 1.0;
-          rainBaseStretchY = _wSize.y > 0.001 ? Math.min(4.0, Math.max(0.5, 3.2 / _wSize.y)) : 1.0;
+          rainBaseStretchX = _wSize.x > 0.001 ? Math.min(1.0, Math.max(0.18, 0.045 / _wSize.x)) : 0.35;
+          rainBaseStretchY = _wSize.y > 0.001 ? Math.min(2.8, Math.max(0.5, 2.6 / _wSize.y)) : 1.0;
         }
-        const dropMat = trackOwnedMat(makeTranslucentMaterialClone(part.material, 0.72, false));
+        const dropMat = trackOwnedMat(makeTranslucentMaterialClone(part.material, 0.38, false));
         const inst = new THREE.InstancedMesh(part.geometry, dropMat, RAIN_GLB_COUNT);
         inst.castShadow = false;
         inst.receiveShadow = false;
@@ -2643,7 +2663,7 @@ export function createWeatherSystem(): WeatherSystem3D {
     update(dt, weather, cameraPos, scene, sunLight, ambientLight, terrainMat, ambientBaseOverride) {
       const lerpSpeed = Math.min(1.0, dt * 2.8);
 
-      let targetFogDensity = 0.0011;
+      let targetFogDensity = 0.0017;
       let targetFogHex = 0x152334;
       let targetSkyHex = 0x132031;
       let targetSun = 2.4;
@@ -2743,13 +2763,17 @@ export function createWeatherSystem(): WeatherSystem3D {
         terrainMat.metalness = weather === 'rainy' ? 0.32 : 0.12;
       }
 
-      // Cross-fade clouds & fog banks
+      // Cross-fade clouds & fog banks (keep subtle groundMist active in foggy mode for soft horizon blending)
       if (fairCloudLayer) updateLayerTransforms(fairCloudLayer, cameraPos, dt, currentFairFade);
       if (stormCloudLayer) updateLayerTransforms(stormCloudLayer, cameraPos, dt, currentStormFade);
       if (fogBankLayer) {
         updateLayerTransforms(fogBankLayer, cameraPos, dt, currentFogBankFade);
-        mistMat.opacity = 0;
-        groundMist.visible = false;
+        mistMat.opacity = THREE.MathUtils.lerp(mistMat.opacity, targetMistOpacity * 0.65, lerpSpeed);
+        groundMist.visible = mistMat.opacity > 0.01;
+        if (groundMist.visible) {
+          groundMist.position.x = cameraPos.x;
+          groundMist.position.z = cameraPos.z;
+        }
       } else {
         mistMat.opacity = THREE.MathUtils.lerp(mistMat.opacity, targetMistOpacity, lerpSpeed);
         groundMist.visible = mistMat.opacity > 0.01;
@@ -2786,8 +2810,17 @@ export function createWeatherSystem(): WeatherSystem3D {
             rainGlbY[i] = py;
             rainGlbZ[i] = pz;
 
+            // Cull/fade streaks right in front of the camera lens so no giant icicles appear
+            const cdx = px - cameraPos.x;
+            const cdy = py - cameraPos.y;
+            const cdz = pz - cameraPos.z;
+            const distSq = cdx * cdx + cdy * cdy + cdz * cdz;
+            if (distSq < 18 * 18) {
+              _wScale.set(0, 0, 0);
+            } else {
+              _wScale.set(rainGlbScaleX[i], rainGlbScaleY[i], rainGlbScaleX[i]);
+            }
             _wPos.set(px, py, pz);
-            _wScale.set(rainGlbScaleX[i], rainGlbScaleY[i], rainGlbScaleX[i]);
             _wTargetMat.compose(_wPos, _wRainQuat, _wScale);
             _wFinalMat.multiplyMatrices(_wTargetMat, rainGlbLocalMat);
             rainGlbMesh.setMatrixAt(i, _wFinalMat);

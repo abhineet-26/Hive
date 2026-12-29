@@ -207,6 +207,8 @@ export const FaultInjectionView: React.FC<FaultInjectionViewProps> = ({
                 <span className="text-[#8ad2ff] font-bold">{packetLossVal.toFixed(1)}%</span>
               </div>
               <input
+                id="fault-packet-loss"
+                name="packetLoss"
                 type="range"
                 min="0"
                 max="100"
@@ -223,6 +225,8 @@ export const FaultInjectionView: React.FC<FaultInjectionViewProps> = ({
                 <span className="text-[#F5B84B] font-bold">+{latencyVal}ms</span>
               </div>
               <input
+                id="fault-latency-ms"
+                name="latencyMs"
                 type="range"
                 min="0"
                 max="500"
@@ -239,6 +243,8 @@ export const FaultInjectionView: React.FC<FaultInjectionViewProps> = ({
                 <span className="text-[#a855f7] font-bold">{duplicateRateVal}%</span>
               </div>
               <input
+                id="fault-duplicate-rate"
+                name="duplicateRate"
                 type="range"
                 min="0"
                 max="100"
@@ -329,6 +335,8 @@ export const FaultInjectionView: React.FC<FaultInjectionViewProps> = ({
                 <span className="text-[#F5B84B] font-bold">{gpsNoiseVal.toFixed(1)}m</span>
               </div>
               <input
+                id="fault-gps-noise"
+                name="gpsNoise"
                 type="range"
                 min="0"
                 max="10"
@@ -345,6 +353,8 @@ export const FaultInjectionView: React.FC<FaultInjectionViewProps> = ({
                 <span className="text-[#EAF1F8] font-bold">{yawDriftVal}°</span>
               </div>
               <input
+                id="fault-yaw-drift"
+                name="yawDrift"
                 type="range"
                 min="0"
                 max="45"
@@ -377,8 +387,12 @@ export const FaultInjectionView: React.FC<FaultInjectionViewProps> = ({
             </div>
 
             <div className="flex flex-col gap-1">
-              <label className="font-mono text-[9px] text-[#9BAABD]">MOTOR / ESC FAILURE MODE</label>
-              <select className="w-full bg-[#101925] border border-[#2A384A] rounded px-2 py-1 font-mono text-[10px] text-[#EAF1F8] focus:outline-none">
+              <label htmlFor="fault-actuator-mode" className="font-mono text-[9px] text-[#9BAABD]">MOTOR / ESC FAILURE MODE</label>
+              <select
+                id="fault-actuator-mode"
+                name="actuatorMode"
+                className="w-full bg-[#101925] border border-[#2A384A] rounded px-2 py-1 font-mono text-[10px] text-[#EAF1F8] focus:outline-none"
+              >
                 <option>Single Rotor Degradation (-35%)</option>
                 <option>Dual Rotor Asymmetric Thrust</option>
                 <option>ESC High Frequency Jitter</option>
@@ -386,18 +400,20 @@ export const FaultInjectionView: React.FC<FaultInjectionViewProps> = ({
             </div>
 
             <div className="flex flex-col gap-1">
-              <label className="font-mono text-[9px] text-[#9BAABD]">TARGET VEHICLE IDENTIFIER</label>
+              <label htmlFor="fault-target-drone-id" className="font-mono text-[9px] text-[#9BAABD]">TARGET VEHICLE IDENTIFIER</label>
               <div className="flex items-center gap-2">
                 <span className="font-mono text-[10px] text-[#9BAABD]">ID #</span>
                 <input
+                  id="fault-target-drone-id"
+                  name="targetDroneId"
                   type="number"
                   min="1"
-                  max="64"
+                  max="128"
                   value={targetDroneId}
                   onChange={(e) => setTargetDroneId(parseInt(e.target.value) || 1)}
                   className="w-16 bg-[#101925] border border-[#2A384A] rounded px-2 py-0.5 font-mono text-[11px] text-[#8ad2ff] focus:outline-none"
                 />
-                <span className="font-mono text-[9px] text-[#51dea3]">GRID-07 LOCK</span>
+                <span className="font-mono text-[9px] text-[#51dea3]">{simulationEngine.activeScenarioId || 'GRID-07'} LOCK</span>
               </div>
             </div>
           </div>

@@ -209,9 +209,11 @@ export const ScenariosView: React.FC<ScenariosViewProps> = ({
                 <span className="text-[#8ad2ff] font-bold">{customDroneCount} UNITS</span>
               </div>
               <input
+                id="scenario-fleet-size"
+                name="fleetSize"
                 type="range"
                 min="4"
-                max="64"
+                max="128"
                 step="4"
                 value={customDroneCount}
                 onChange={(e) => setCustomDroneCount(Number(e.target.value))}
@@ -219,9 +221,9 @@ export const ScenariosView: React.FC<ScenariosViewProps> = ({
               />
               <div className="flex justify-between text-[10px] font-mono text-[#64748B] mt-1">
                 <span>4 (Minimal)</span>
-                <span>16 (Standard)</span>
-                <span>32 (Dense)</span>
-                <span>64 (Swarm Peak)</span>
+                <span>32 (Standard)</span>
+                <span>64 (Dense)</span>
+                <span>128 (Swarm Peak)</span>
               </div>
             </div>
 

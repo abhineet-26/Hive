@@ -17,15 +17,25 @@ interface SidebarProps {
   onSelectTab: (tab: NavTabId) => void;
   airborneCount: number;
   activeFaultsCount: number;
+  activeScenarioId?: string;
   isCollapsed?: boolean;
   onToggleCollapse?: () => void;
 }
+
+const SCENARIO_BADGES: Record<string, string> = {
+  'GRID-07': 'G-07',
+  'VAL-B9': 'V-B9',
+  'IND-TF3': 'TF-3',
+  'MAR-16': 'M-16',
+  'BENCH-01': 'B-01',
+};
 
 export const Sidebar: React.FC<SidebarProps> = ({
   activeTab,
   onSelectTab,
   airborneCount,
   activeFaultsCount,
+  activeScenarioId = 'GRID-07',
   isCollapsed = false,
   onToggleCollapse
 }) => {
@@ -38,7 +48,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   }> = [
     { id: 'overview', label: 'Overview 3D', icon: 'grid_view', badge: '3D', badgeColor: 'bg-[#51dea3]/20 text-[#51dea3]' },
     { id: 'swarm', label: 'Fleet & Swarm', icon: 'flight', badge: `${airborneCount}`, badgeColor: 'bg-[#38bdf8]/20 text-[#38bdf8]' },
-    { id: 'scenarios', label: 'Scenarios', icon: 'map', badge: 'G-07' },
+    { id: 'scenarios', label: 'Scenarios', icon: 'map', badge: SCENARIO_BADGES[activeScenarioId] || activeScenarioId.slice(0, 4) },
     { id: 'environment', label: 'Atmosphere', icon: 'air', badge: '14KT', badgeColor: 'text-[#f97316]' },
     {
       id: 'fault-injection',

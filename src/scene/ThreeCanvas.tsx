@@ -361,7 +361,7 @@ export const ThreeCanvas: React.FC<ThreeCanvasProps> = ({
     const scene = new THREE.Scene();
     sceneRef.current = scene;
     scene.background = new THREE.Color(0x132031);
-    scene.fog = new THREE.FogExp2(0x152334, 0.0011);
+    scene.fog = new THREE.FogExp2(0x152334, 0.0017);
 
     // 2. PerspectiveCamera with tight near/far ratio (2..2200) for crisp depth precision (eliminates distant z-fighting)
     const width = container.clientWidth || window.innerWidth;

@@ -273,7 +273,9 @@ export const EnvironmentView: React.FC<EnvironmentViewProps> = ({
                   <div className="w-2.5 h-2.5 rounded-full bg-[#8ad2ff] z-10"></div>
                 </div>
                 <span className="font-mono text-[10px] text-[#8ad2ff] font-bold mt-1">
-                  BEARING: {String(windBearing).padStart(3, '0')}° ({windBearing > 0 && windBearing < 90 ? 'NE' : windBearing < 180 ? 'SE' : windBearing < 270 ? 'SW' : 'NW'})
+                  BEARING: {String(windBearing).padStart(3, '0')}° ({
+                    ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'][Math.round((((windBearing % 360) + 360) % 360) / 45) % 8]
+                  })
                 </span>
               </div>
 

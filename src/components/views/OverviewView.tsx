@@ -166,12 +166,12 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
       >
         <div className="flex flex-col gap-2 max-w-7xl mx-auto">
           {/* Tactical Deck Header & Collapse Toggle */}
-          <div className="flex items-center justify-between px-2 pointer-events-auto">
-            <div className="flex items-center gap-2 font-mono text-[10px] text-slate-400 font-semibold tracking-wider">
+          <div className="flex items-center justify-between px-1 pointer-events-auto">
+            <div className="flex items-center gap-2 font-mono text-[10px] text-slate-200 font-semibold tracking-wider bg-[#0b0f17]/80 backdrop-blur-md border border-white/10 px-2.5 py-1 rounded-md shadow-md">
               <span className="w-1.5 h-1.5 rounded-full bg-[#f97316]" />
               <span>TACTICAL FLIGHT DECK</span>
-              <span className="text-white/20">|</span>
-              <span className="text-slate-500">CORRIDOR:</span>
+              <span className="text-white/25">|</span>
+              <span className="text-slate-400">CORRIDOR:</span>
               <span className="text-[#f97316] font-bold">{controls.activeScenarioId}</span>
             </div>
 
@@ -309,11 +309,23 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
 
               <div className="flex items-center gap-1.5 bg-black/40 rounded-xl p-1 border border-white/10">
                 <input
+                  id="copilot-command-input"
+                  name="copilotCommand"
                   type="text"
                   value={cmdInput}
                   onChange={(e) => setCmdInput(e.target.value)}
                   onKeyDown={(e) => e.key === 'Enter' && handleSendPrompt()}
-                  placeholder="e.g., 'Fly low between twin towers'..."
+                  placeholder={
+                    controls.activeScenarioId === 'IND-TF3'
+                      ? "e.g., 'Survey pipe rack at 30m'..."
+                      : controls.activeScenarioId === 'VAL-B9'
+                      ? "e.g., 'Grid search ridge sector'..."
+                      : controls.activeScenarioId === 'MAR-16'
+                      ? "e.g., 'Orbit offshore rig perimeter'..."
+                      : controls.activeScenarioId === 'BENCH-01'
+                      ? "e.g., 'Sweep runway approach'..."
+                      : "e.g., 'Fly low between twin towers'..."
+                  }
                   className="flex-1 bg-transparent border-none outline-none px-2 text-xs text-white placeholder-slate-500 font-sans"
                 />
                 <button
@@ -330,18 +342,40 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
               </div>
 
               <div className="flex items-center gap-1.5 overflow-x-auto text-[9px] font-mono text-slate-400">
-                <button
-                  onClick={() => handleSendPrompt('Tighten canyon formation to 4.5m buffer')}
-                  className="px-2 py-0.5 rounded bg-white/5 hover:bg-white/10 hover:text-white transition-colors cursor-pointer whitespace-nowrap"
-                >
-                  Tighten Canyon Buffer
-                </button>
-                <button
-                  onClick={() => handleSendPrompt('Low altitude scan around rotunda')}
-                  className="px-2 py-0.5 rounded bg-white/5 hover:bg-white/10 hover:text-white transition-colors cursor-pointer whitespace-nowrap"
-                >
-                  Rotunda Orbit
-                </button>
+                {(
+                  controls.activeScenarioId === 'IND-TF3'
+                    ? [
+                        { label: 'Tank Farm Survey', prompt: 'High altitude perimeter survey of storage tanks' },
+                        { label: 'Pipe Rack Scan', prompt: 'Low altitude scan along pipe rack corridor' },
+                      ]
+                    : controls.activeScenarioId === 'VAL-B9'
+                    ? [
+                        { label: 'Ridge Line Sweep', prompt: 'Switch to wide grid search along mountain ridge' },
+                        { label: 'Basecamp Hold', prompt: 'Hold tight formation over basecamp helipad' },
+                      ]
+                    : controls.activeScenarioId === 'MAR-16'
+                    ? [
+                        { label: 'Rig Perimeter Orbit', prompt: 'Circular orbit around offshore platform' },
+                        { label: 'Channel Buoy Check', prompt: 'Low altitude patrol between channel buoys' },
+                      ]
+                    : controls.activeScenarioId === 'BENCH-01'
+                    ? [
+                        { label: 'Runway Corridor', prompt: 'Line formation sweep along runway centerline' },
+                        { label: 'ATC Tower Hold', prompt: 'Hold hovering perimeter near ATC tower' },
+                      ]
+                    : [
+                        { label: 'Tighten Canyon Buffer', prompt: 'Tighten canyon formation to 4.5m buffer' },
+                        { label: 'Rotunda Orbit', prompt: 'Low altitude scan around rotunda' },
+                      ]
+                ).map((chip) => (
+                  <button
+                    key={chip.label}
+                    onClick={() => handleSendPrompt(chip.prompt)}
+                    className="px-2 py-0.5 rounded bg-white/5 hover:bg-white/10 hover:text-white transition-colors cursor-pointer whitespace-nowrap"
+                  >
+                    {chip.label}
+                  </button>
+                ))}
               </div>
             </div>
           </div>
