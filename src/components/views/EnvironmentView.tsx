@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { SCENARIO_CATALOG } from '../../simulation/scenarios';
 import { simulationEngine } from '../../simulation/engine';
 import { hiveBridgeClient } from '../../transport/hiveBridgeClient';
@@ -20,8 +20,6 @@ export const EnvironmentView: React.FC<EnvironmentViewProps> = ({
   dataMode = 'MOCK',
   onUpdateControls,
 }) => {
-  const current = SCENARIO_CATALOG[activeScenarioId] || SCENARIO_CATALOG['GRID-07'];
-
   const currentWeather: WeatherCondition = controls?.weather || simulationEngine.weatherState.condition || 'clear';
   const authWeather = simulationEngine.weatherState;
   const authSensors = simulationEngine.sensorConfig;
@@ -32,6 +30,23 @@ export const EnvironmentView: React.FC<EnvironmentViewProps> = ({
   const [windZ, setWindZ] = useState(authWeather.wind[2]);
   const [isNight, setIsNight] = useState(authWeather.isNight);
   const [weatherStatusMsg, setWeatherStatusMsg] = useState<string | null>(null);
+
+  const authWindX = authWeather.wind[0];
+  const authWindY = authWeather.wind[1];
+  const authWindZ = authWeather.wind[2];
+  const lastAuthWeatherKeyRef = useRef(
+    `${authWeather.condition}:${authWindX}:${authWindY}:${authWindZ}:${authWeather.isNight}`
+  );
+  useEffect(() => {
+    const nextKey = `${authWeather.condition}:${authWindX}:${authWindY}:${authWindZ}:${authWeather.isNight}`;
+    if (nextKey !== lastAuthWeatherKeyRef.current) {
+      lastAuthWeatherKeyRef.current = nextKey;
+      setWindX(authWindX);
+      setWindY(authWindY);
+      setWindZ(authWindZ);
+      setIsNight(authWeather.isNight);
+    }
+  }, [authWeather.condition, authWindX, authWindY, authWindZ, authWeather.isNight]);
 
   const [gpsNoise, setGpsNoise] = useState(authSensors.gpsNoise);
   const [imuNoise, setImuNoise] = useState(authSensors.imuNoise);
@@ -81,7 +96,16 @@ export const EnvironmentView: React.FC<EnvironmentViewProps> = ({
   const handleSelectWeather = (w: WeatherCondition) => {
     onUpdateControls?.({ weather: w });
     if (!isLive) {
-      simulationEngine.weatherState = { ...simulationEngine.weatherState, condition: w };
+      const presetWind: [number, number, number] =
+        w === 'rainy' ? [3, -1, 0] : w === 'foggy' ? [1, 0, 0] : [0, 0, 0];
+      simulationEngine.weatherState = {
+        ...simulationEngine.weatherState,
+        condition: w,
+        wind: presetWind,
+      };
+      setWindX(presetWind[0]);
+      setWindY(presetWind[1]);
+      setWindZ(presetWind[2]);
       setWeatherStatusMsg(`[MOCK] Weather set to ${w.toUpperCase()}.`);
     } else {
       setWeatherStatusMsg(`Sending set_weather (${w})...`);

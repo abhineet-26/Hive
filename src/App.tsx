@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useEffect, useState, useCallback, useMemo } from 'react';
+import { useEffect, useState, useCallback, useMemo } from 'react';
 import { Header } from './components/Header';
 import { Sidebar, NavTabId } from './components/Sidebar';
 import { ThreeCanvas } from './scene/ThreeCanvas';
@@ -459,9 +459,6 @@ export default function App() {
       <Header
         metrics={metrics}
         controls={controls}
-        simTimeFormatted={`${Math.floor(simulationEngine.simTimeSeconds / 60)}:${(simulationEngine.simTimeSeconds % 60).toFixed(1).padStart(4, '0')}`}
-        activeScenarioName={activeScenarioConfig.code}
-        llmModelName="Gemini-Flash / High Think"
         onToggleView={handleToggleView}
         onOpenSettings={() => setActiveTab('settings')}
         onUpdateControls={handleUpdateControls}
@@ -551,10 +548,8 @@ export default function App() {
                   metrics={metrics}
                   controls={controls}
                   selectedDrone={selectedDrone}
-                  onUpdateControls={handleUpdateControls}
                   onSelectDrone={handleSelectDrone}
                   onExecuteProposal={handleExecuteProposal}
-                  onSpawnDrones={handleSpawnSwarm}
                 />
               </div>
             </div>
@@ -576,7 +571,6 @@ export default function App() {
               )}
               <div className="flex-1 h-full overflow-hidden flex flex-col">
                 <SwarmView
-                  metrics={metrics}
                   drones={drones}
                   selectedDrone={selectedDrone}
                   onSelectDrone={handleSelectDrone}

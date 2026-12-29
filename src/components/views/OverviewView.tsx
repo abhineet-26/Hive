@@ -1,9 +1,7 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import {
   DroneState,
-  FormationTopology,
   MissionProposal,
-  ScenarioId,
   SimulationControlState,
   SwarmMetrics
 } from '../../types/simulation';
@@ -15,20 +13,16 @@ interface OverviewViewProps {
   metrics: SwarmMetrics;
   controls: SimulationControlState;
   selectedDrone: DroneState | null;
-  onUpdateControls: (updates: Partial<SimulationControlState>) => void;
   onSelectDrone: (id: number) => void;
   onExecuteProposal: (proposal: MissionProposal) => void;
-  onSpawnDrones?: (count: number) => void;
 }
 
 export const OverviewView: React.FC<OverviewViewProps> = ({
   metrics,
   controls,
   selectedDrone,
-  onUpdateControls,
   onSelectDrone,
   onExecuteProposal,
-  onSpawnDrones
 }) => {
   const [showBottomDeck, setShowBottomDeck] = useState(true);
   const [showCopilotDrawer, setShowCopilotDrawer] = useState(false);
@@ -45,8 +39,6 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
   // Natural Language AI Mission Planner state
   const [cmdInput, setCmdInput] = useState('');
   const [isAiSubmitting, setIsAiSubmitting] = useState(false);
-  const [showDeploySizer, setShowDeploySizer] = useState(false);
-  const [deployCount, setDeployCount] = useState<number>(controls.targetDroneCount || 64);
   const [proposal, setProposal] = useState<MissionProposal | null>(null);
   const [aiError, setAiError] = useState<string | null>(null);
 
@@ -109,7 +101,10 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
     <div className="relative w-full h-full pointer-events-none select-none text-slate-100 font-sans overflow-hidden">
       {/* TOP FLOATING IN-FLIGHT HUD IDENTIFIER */}
       {activeDrone && (
-        <div className="absolute top-4 left-1/2 -translate-x-1/2 z-20 pointer-events-auto transition-all duration-300">
+        <div
+          style={{ top: 'calc(1rem + var(--hive-drawer-offset, 0px))' }}
+          className="absolute left-1/2 -translate-x-1/2 z-20 pointer-events-auto"
+        >
           <div className="bg-[#0f141f]/85 backdrop-blur-md border border-white/10 rounded-2xl px-4 py-2.5 shadow-2xl flex items-center gap-4 text-xs">
             <div className="flex items-center gap-2">
               <span className="w-2 h-2 rounded-full bg-[#22c55e]" />

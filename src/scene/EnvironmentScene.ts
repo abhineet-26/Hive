@@ -780,6 +780,29 @@ export function createEnvironmentSystem(
   terrainMesh.receiveShadow = true;
   group.add(terrainMesh);
 
+  // Seamless 2-triangle horizon skirt matching scenario ground border color so terrain edge never cuts off
+  const getSkirtColorHex = (scId: string): number => {
+    if (scId === 'IND-TF3') return 0x1c232e;
+    if (scId === 'MAR-16') return 0x0f2538;
+    if (scId === 'VAL-B9') return 0x26323f;
+    if (scId === 'BENCH-01') return 0x202b38;
+    return 0x1a2533;
+  };
+  const horizonSkirtGeo = new THREE.PlaneGeometry(4800, 4800);
+  horizonSkirtGeo.rotateX(-Math.PI / 2);
+  const horizonSkirtMat = new THREE.MeshStandardMaterial({
+    color: getSkirtColorHex(scenarioId),
+    roughness: 0.92,
+    metalness: 0.06,
+    fog: true,
+  });
+  const horizonSkirtMesh = new THREE.Mesh(horizonSkirtGeo, horizonSkirtMat);
+  horizonSkirtMesh.position.y = scenarioId === 'VAL-B9' ? -2.0 : -0.35;
+  horizonSkirtMesh.receiveShadow = false;
+  horizonSkirtMesh.castShadow = false;
+  horizonSkirtMesh.name = 'horizon_skirt';
+  group.add(horizonSkirtMesh);
+
   // 2. Obstacles & Props groups
   const obstacleMeshes = new THREE.Group();
   obstacleMeshes.name = 'obstacle_meshes';
@@ -2156,6 +2179,8 @@ export function createEnvironmentSystem(
       oldMap?.dispose();
       oldRough?.dispose();
       terrainMat.needsUpdate = true;
+      horizonSkirtMat.color.setHex(getSkirtColorHex(scId));
+      horizonSkirtMesh.position.y = scId === 'VAL-B9' ? -2.0 : -0.35;
 
       buildObstaclesAndProps(scId, newObstacles);
     },
@@ -2170,6 +2195,8 @@ export function createEnvironmentSystem(
       terrainMat.bumpMap?.dispose();
       terrainMat.dispose();
       terrainGeo.dispose();
+      horizonSkirtMat.dispose();
+      horizonSkirtGeo.dispose();
       linkGeo.dispose();
       linkMat.dispose();
       while (trailsGroup.children.length > 0) {
@@ -2663,9 +2690,9 @@ export function createWeatherSystem(): WeatherSystem3D {
     update(dt, weather, cameraPos, scene, sunLight, ambientLight, terrainMat, ambientBaseOverride) {
       const lerpSpeed = Math.min(1.0, dt * 2.8);
 
-      let targetFogDensity = 0.0017;
+      let targetFogDensity = 0.00185;
       let targetFogHex = 0x152334;
-      let targetSkyHex = 0x132031;
+      let targetSkyHex = 0x152334;
       let targetSun = 2.4;
       let targetAmbient = ambientBaseOverride ?? 1.15;
       let targetRoughness = 0.85;
@@ -2677,7 +2704,7 @@ export function createWeatherSystem(): WeatherSystem3D {
       if (weather === 'rainy') {
         targetFogDensity = 0.0036;
         targetFogHex = 0x0d1522;
-        targetSkyHex = 0x0a111c;
+        targetSkyHex = 0x0d1522;
         targetSun = 1.15;
         targetAmbient = ambientBaseOverride !== undefined ? ambientBaseOverride * 0.72 : 0.8;
         targetRoughness = 0.25;
@@ -2688,7 +2715,7 @@ export function createWeatherSystem(): WeatherSystem3D {
       } else if (weather === 'foggy') {
         targetFogDensity = 0.0072;
         targetFogHex = 0x202c3d;
-        targetSkyHex = 0x1c2738;
+        targetSkyHex = 0x202c3d;
         targetSun = 1.25;
         targetAmbient = ambientBaseOverride !== undefined ? ambientBaseOverride * 1.04 : 1.2;
         targetRoughness = 0.7;

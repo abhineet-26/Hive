@@ -41,7 +41,6 @@ const COLOR_HEAVY = new THREE.Color('#f5b84b');
 const COLOR_SCOUT = new THREE.Color('#45b9f4');
 const COLOR_FAULTED = new THREE.Color('#f06b72');
 
-const CODE_UNSET = 0;
 const CODE_LEADER = 1;
 const CODE_FAULTED = 2;
 const CODE_HEAVY = 3;

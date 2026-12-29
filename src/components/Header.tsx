@@ -1,13 +1,10 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { SwarmMetrics, SimulationControlState, CameraMode, FormationTopology } from '../types/simulation';
 import { BridgeConnectionStatus, BridgeDataMode } from '../types/protocol';
 
 interface HeaderProps {
   metrics: SwarmMetrics;
   controls: SimulationControlState;
-  simTimeFormatted: string;
-  activeScenarioName: string;
-  llmModelName: string;
   onToggleView: (view: '3D WORLD' | 'SPLIT' | 'TACTICAL') => void;
   onOpenSettings: () => void;
   onUpdateControls?: (updates: Partial<SimulationControlState>) => void;
@@ -19,9 +16,6 @@ interface HeaderProps {
 export const Header: React.FC<HeaderProps> = ({
   metrics,
   controls,
-  simTimeFormatted,
-  activeScenarioName,
-  llmModelName,
   onToggleView,
   onOpenSettings,
   onUpdateControls,
@@ -31,12 +25,30 @@ export const Header: React.FC<HeaderProps> = ({
 }) => {
   // Collapsible Control Bar Drawer state
   const [isControlsDrawerOpen, setIsControlsDrawerOpen] = useState(false);
+  const headerRef = useRef<HTMLElement>(null);
+
+  // Publish expanded drawer height via CSS var (zero re-renders) so top floating HUD pills never overlap
+  useEffect(() => {
+    const el = headerRef.current;
+    if (!el || typeof ResizeObserver === 'undefined') return;
+    const syncOffset = () => {
+      const offset = Math.max(0, Math.round(el.getBoundingClientRect().height - 56));
+      document.documentElement.style.setProperty('--hive-drawer-offset', `${offset}px`);
+    };
+    syncOffset();
+    const ro = new ResizeObserver(syncOffset);
+    ro.observe(el);
+    return () => {
+      ro.disconnect();
+      document.documentElement.style.setProperty('--hive-drawer-offset', '0px');
+    };
+  }, []);
 
   const activeCamera = controls.cameraMode || 'FREE_VIEW';
   const conflictCount = metrics.nearMissesCount || 0;
 
   return (
-    <header className="fixed top-0 left-0 right-0 z-50 select-none">
+    <header ref={headerRef} className="fixed top-0 left-0 right-0 z-50 select-none">
       {/* Primary Top Bar (Matching Image 2 & 3: Ultra-sleek tactical cockpit bar) */}
       <div className="h-14 bg-[#0a0d14]/90 backdrop-blur-xl border-b border-white/[0.08] px-4 flex items-center justify-between shadow-[0_4px_24px_rgba(0,0,0,0.6)]">
         {/* Brand & Active Mission */}

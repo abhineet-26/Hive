@@ -1,7 +1,7 @@
-import React, { useRef, useEffect, useState, useCallback, useMemo } from 'react';
+import React, { useRef, useEffect, useState, useCallback } from 'react';
 import { DroneState, ObstacleObject, SimulationControlState } from '../../types/simulation';
 import { simulationEngine } from '../../simulation/engine';
-import { generateScenarioObstacles, SCENARIO_CATALOG } from '../../simulation/scenarios';
+import { generateScenarioObstacles } from '../../simulation/scenarios';
 
 interface Tactical2DMapViewProps {
   controls: SimulationControlState;

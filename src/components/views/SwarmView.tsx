@@ -1,9 +1,8 @@
 import React, { useState } from 'react';
-import { DroneState, SwarmMetrics } from '../../types/simulation';
+import { DroneState } from '../../types/simulation';
 import { simulationEngine } from '../../simulation/engine';
 
 interface SwarmViewProps {
-  metrics: SwarmMetrics;
   drones: DroneState[];
   selectedDrone: DroneState | null;
   onSelectDrone: (id: number) => void;
@@ -11,7 +10,6 @@ interface SwarmViewProps {
 }
 
 export const SwarmView: React.FC<SwarmViewProps> = ({
-  metrics,
   drones,
   selectedDrone,
   onSelectDrone,

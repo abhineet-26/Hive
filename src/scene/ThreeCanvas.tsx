@@ -231,7 +231,6 @@ export const ThreeCanvas: React.FC<ThreeCanvasProps> = ({
   const isContextLostRef = useRef(false);
   const [isContextLost, setIsContextLost] = useState(false);
   const [webglError, setWebglError] = useState<string | null>(null);
-  const [, setActiveQuickView] = useState<CameraMode>(controls.cameraMode || 'FREE_VIEW');
 
   const activeModeRef = useRef<CameraMode>(controls.cameraMode || 'FREE_VIEW');
   const pointerDownPos = useRef({ x: 0, y: 0 });
@@ -271,7 +270,6 @@ export const ThreeCanvas: React.FC<ThreeCanvasProps> = ({
   useEffect(() => {
     if (controls.cameraMode && controls.cameraMode !== activeModeRef.current) {
       activeModeRef.current = controls.cameraMode;
-      setActiveQuickView(controls.cameraMode);
     }
   }, [controls.cameraMode]);
 
@@ -340,15 +338,6 @@ export const ThreeCanvas: React.FC<ThreeCanvasProps> = ({
     forceShadowUpdateRef.current = true;
   }, [qualityMode]);
 
-  // Camera preset helper (kept safe — FREE_VIEW never jerks the user's current view)
-  const handleSelectQuickView = useCallback((mode: CameraMode) => {
-    setActiveQuickView(mode);
-    activeModeRef.current = mode;
-    onCameraModeChangeRef.current?.(mode);
-    onUpdateControlsRef.current?.({ cameraMode: mode });
-  }, []);
-  void handleSelectQuickView;
-
   // Main WebGL setup — EMPTY dependency array guarantees mount EXACTLY ONCE!
   useEffect(() => {
     const container = containerRef.current;
@@ -360,8 +349,8 @@ export const ThreeCanvas: React.FC<ThreeCanvasProps> = ({
     // 1. Scene & Atmosphere
     const scene = new THREE.Scene();
     sceneRef.current = scene;
-    scene.background = new THREE.Color(0x132031);
-    scene.fog = new THREE.FogExp2(0x152334, 0.0017);
+    scene.background = new THREE.Color(0x152334);
+    scene.fog = new THREE.FogExp2(0x152334, 0.00185);
 
     // 2. PerspectiveCamera with tight near/far ratio (2..2200) for crisp depth precision (eliminates distant z-fighting)
     const width = container.clientWidth || window.innerWidth;
@@ -441,7 +430,6 @@ export const ThreeCanvas: React.FC<ThreeCanvasProps> = ({
     orbitControls.addEventListener('start', () => {
       if (activeModeRef.current !== 'FREE_VIEW') {
         activeModeRef.current = 'FREE_VIEW';
-        setActiveQuickView('FREE_VIEW');
         onCameraModeChangeRef.current?.('FREE_VIEW');
         onUpdateControlsRef.current?.({ cameraMode: 'FREE_VIEW' });
       }
@@ -1265,7 +1253,8 @@ export const ThreeCanvas: React.FC<ThreeCanvasProps> = ({
         <div
           role="group"
           aria-label="WebGL render quality selector"
-          className="absolute top-3 left-3 z-30 flex items-center gap-0.5 rounded-lg border border-[#2A384A] bg-[#151F2D]/85 p-0.5 backdrop-blur-md shadow-lg"
+          style={{ top: 'calc(0.75rem + var(--hive-drawer-offset, 0px))' }}
+          className="absolute left-3 z-30 flex items-center gap-0.5 rounded-lg border border-[#2A384A] bg-[#151F2D]/85 p-0.5 backdrop-blur-md shadow-lg"
         >
           {QUALITY_OPTIONS.map(({ mode, label, ariaLabel }) => {
             const isSelected = qualityMode === mode;

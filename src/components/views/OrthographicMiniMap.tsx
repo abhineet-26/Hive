@@ -27,7 +27,6 @@ export const OrthographicMiniMap: React.FC<OrthographicMiniMapProps> = ({
 
   const [isMinimized, setIsMinimized] = useState(false);
   const [zoom, setZoom] = useState(0.24); // scale: pixels per meter (default covers ~1000m in 240px)
-  const [isHovered, setIsHovered] = useState(false);
 
   // Recenter on swarm centroid
   const handleRecenter = useCallback(() => {
@@ -382,8 +381,6 @@ export const OrthographicMiniMap: React.FC<OrthographicMiniMapProps> = ({
   return (
     <div
       ref={containerRef}
-      onMouseEnter={() => setIsHovered(true)}
-      onMouseLeave={() => setIsHovered(false)}
       className={`pointer-events-auto transition-all duration-300 font-mono select-none ${className}`}
     >
       {isMinimized ? (
